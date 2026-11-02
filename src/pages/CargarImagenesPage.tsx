@@ -1,0 +1,209 @@
+import { useRef, useState } from "react";
+import { PageHeader, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
+import Stepper from "../components/Stepper";
+import type { SampleData } from "../lib/workflow";
+import type { AppView } from "../components/AppShell";
+
+export type UploadedImage = {
+  id: string;
+  file: File;
+  name: string;
+  size: number;
+  preview: string;
+};
+
+type Props = {
+  sample: SampleData;
+  images: UploadedImage[];
+  onImagesChange: (images: UploadedImage[]) => void;
+  onNavigate: (view: AppView) => void;
+  onStart: (channel: string) => void;
+};
+
+const MAX_FILES = 20;
+const MAX_MB = 10;
+const LED_CHANNELS = [
+  { value: "BLANCO", label: "Blanco (RGB)" },
+  { value: "AZUL_470", label: "Azul 470 nm" },
+  { value: "VERDE_530", label: "Verde 530 nm" },
+  { value: "ROJO_630", label: "Rojo 630 nm" },
+  { value: "UV_365", label: "UV 365 nm" },
+];
+
+export default function CargarImagenesPage({ sample, images, onImagesChange, onNavigate, onStart }: Props) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [channel, setChannel] = useState("BLANCO");
+  const [error, setError] = useState("");
+
+  const addFiles = (files: FileList | File[]) => {
+    setError("");
+    const valid: UploadedImage[] = [];
+    for (const file of Array.from(files)) {
+      if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
+        setError(`«${file.name}» no es JPEG, PNG o WebP y fue descartado.`);
+        continue;
+      }
+      if (file.size > MAX_MB * 1024 * 1024) {
+        setError(`«${file.name}» supera los ${MAX_MB} MB y fue descartado.`);
+        continue;
+      }
+      valid.push({
+        id: `${file.name}-${file.size}-${file.lastModified}`,
+        file,
+        name: file.name,
+        size: file.size,
+        preview: URL.createObjectURL(file),
+      });
+    }
+    const merged = [...images];
+    for (const image of valid) {
+      if (merged.length >= MAX_FILES) {
+        URL.revokeObjectURL(image.preview);
+        setError(`Límite de ${MAX_FILES} imágenes por lote alcanzado.`);
+        continue;
+      }
+      if (merged.some((item) => item.id === image.id)) URL.revokeObjectURL(image.preview);
+      else merged.push(image);
+    }
+    onImagesChange(merged);
+  };
+
+  const removeImage = (id: string) => {
+    const target = images.find((image) => image.id === id);
+    if (target) URL.revokeObjectURL(target.preview);
+    onImagesChange(images.filter((image) => image.id !== id));
+  };
+
+  const startAnalysis = () => {
+    if (!sample.id_muestra) {
+      setError("Primero registra los datos de la muestra.");
+      return;
+    }
+    if (images.length === 0) {
+      setError("Carga al menos una imagen para iniciar el análisis.");
+      return;
+    }
+    if (!channel) {
+      setError("Selecciona el canal LED de iluminación utilizado.");
+      return;
+    }
+    setError("");
+    onStart(channel);
+  };
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Nueva muestra"
+        title="Paso 2 de 2:"
+        accent="carga de imágenes"
+        description={`Muestra ${sample.codigo} · ${sample.punto}. Carga las microfotografías obtenidas del filtro.`}
+      />
+      <Stepper current={2} />
+
+      <div
+        role="button"
+        tabIndex={0}
+        aria-label="Zona de carga de imágenes"
+        onClick={() => inputRef.current?.click()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            inputRef.current?.click();
+          }
+        }}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragOver(true);
+        }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragOver(false);
+          addFiles(event.dataTransfer.files);
+        }}
+        className={`cursor-pointer border border-dashed px-6 py-14 text-center transition-colors ${
+          dragOver ? "border-[var(--petrol)] bg-[var(--paper-soft)]" : "border-[var(--line-strong)] hover:bg-[var(--paper-soft)]"
+        }`}
+      >
+        <p className="font-display text-2xl">Arrastra las imágenes aquí</p>
+        <p className="mt-2 text-sm text-[var(--ink-soft)]">
+          o haz clic para seleccionarlas (JPEG/PNG/WebP, máx. {MAX_MB} MB c/u, hasta {MAX_FILES})
+        </p>
+        <input
+          ref={inputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          multiple
+          className="hidden"
+          onChange={(event) => {
+            if (event.target.files) addFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
+      </div>
+
+      {images.length > 0 && (
+        <div className="mt-8">
+          <div className="flex items-baseline justify-between">
+            <h2 className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Lote de imágenes</h2>
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.16em] text-[var(--petrol)]">
+              {images.length} de {MAX_FILES} imágenes en el lote
+            </p>
+          </div>
+          <ul className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4 md:grid-cols-5">
+            {images.map((image) => (
+              <li key={image.id} className="group relative border border-[var(--line-strong)]">
+                <img src={image.preview} alt={image.name} className="aspect-square w-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => removeImage(image.id)}
+                  aria-label={`Quitar ${image.name}`}
+                  className="absolute right-1.5 top-1.5 grid h-8 w-8 cursor-pointer place-items-center border border-[var(--line-strong)] bg-[var(--paper)] text-xs transition-colors hover:bg-[var(--coral)] hover:text-[var(--paper)]"
+                >
+                  ✕
+                </button>
+                <p className="truncate border-t border-[var(--line)] px-2 py-1.5 font-mono-sci text-[10px] text-[var(--ink-soft)]">{image.name}</p>
+              </li>
+            ))}
+            {images.length < MAX_FILES && (
+              <li>
+                <button
+                  type="button"
+                  onClick={() => inputRef.current?.click()}
+                  className="grid aspect-square w-full cursor-pointer place-items-center border border-dashed border-[var(--line-strong)] font-display text-3xl text-[var(--ink-soft)] transition-colors hover:bg-[var(--paper-soft)] hover:text-[var(--ink)]"
+                  aria-label="Agregar más imágenes"
+                >
+                  +
+                </button>
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+
+      <div className="mt-8 max-w-sm">
+        <Field label="Canal LED de iluminación" required>
+          <select value={channel} onChange={(event) => setChannel(event.target.value)} className={`${inputCls} cursor-pointer`}>
+            {LED_CHANNELS.map((led) => (
+              <option key={led.value} value={led.value}>{led.label}</option>
+            ))}
+          </select>
+        </Field>
+      </div>
+
+      {error && (
+        <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>
+      )}
+
+      <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
+        <button type="button" onClick={() => onNavigate("nueva")} className={btnGhost}>Volver a datos</button>
+        <button type="button" onClick={startAnalysis} className={btnPrimary}>Iniciar análisis real</button>
+      </div>
+      <p className="mt-4 text-right text-xs italic text-[var(--ink-soft)]/80">
+        Las imágenes se procesan secuencialmente. Mantén esta pantalla abierta hasta que termine el lote.
+      </p>
+    </div>
+  );
+}

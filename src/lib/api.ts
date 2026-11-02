@@ -1,0 +1,455 @@
+const API_URL = import.meta.env.VITE_API_URL
+const STORAGE_KEY = "microplasticos.auth.v1";
+export const SESSION_EXPIRED_EVENT = "microplasticos:session-expired";
+
+
+export type Usuario = {
+  id_usuario: number;
+  username: string;
+  email: string;
+  nombres: string;
+  apellidos: string;
+  nombre_completo: string;
+  rol: string;
+  activo: boolean;
+  fecha_registro: string;
+};
+
+export type Sesion = {
+  access: string;
+  refresh: string;
+  user: Usuario;
+};
+
+export type Muestra = {
+  id_muestra: number;
+  codigo: string;
+  punto_monitoreo: string;
+  latitud: string | null;
+  longitud: string | null;
+  fecha_colecta: string;
+  observaciones: string | null;
+  fecha_registro: string;
+  total_analisis: number;
+};
+
+export type MuestraInput = {
+  codigo: string;
+  punto_monitoreo: string;
+  latitud?: number | null;
+  longitud?: number | null;
+  fecha_colecta: string;
+  observaciones?: string;
+};
+
+export type Particula = {
+  id_particula: number;
+  area_um2: string;
+  perimetro_um: string;
+  circularidad: string;
+  convexidad: string;
+  clase_n1: string;
+  confianza_n1: string;
+  clase_n2: string | null;
+  confianza_n2: string | null;
+  clase_n3: string;
+  confianza_n3: string;
+  clase_n4: string;
+  confianza_n4: string;
+};
+
+export type Analisis = {
+  id_analisis: number;
+  muestra: Pick<Muestra, "id_muestra" | "codigo" | "punto_monitoreo" | "fecha_colecta">;
+  modelo_version: string;
+  id_tarea: string | null;
+  fecha_analisis: string;
+  ruta_imagen_original: string | null;
+  ruta_imagen_segmentada: string | null;
+  canal_led: string;
+  tiempo_procesamiento_s: string | null;
+  estado: "EN_COLA" | "EN_PROCESO" | "COMPLETADO" | "ERROR";
+  total_particulas: number;
+  resumen: {
+    total: number;
+    fibra: number;
+    fragmento: number;
+    confianza_media: number;
+  };
+  particulas: Particula[];
+};
+
+export type Distribucion = { clase: string; total: number };
+
+export type Reporte = {
+  analisis: {
+    id_analisis: number;
+    muestra: string;
+    punto_monitoreo: string;
+    fecha_colecta: string;
+    fecha_analisis: string;
+    modelo_version: string;
+    canal_led: string;
+    estado: string;
+    tiempo_procesamiento_s: number | null;
+  };
+  resumen: {
+    total_particulas: number;
+    area_total_um2: number | null;
+    area_promedio_um2: number | null;
+    area_maxima_um2: number | null;
+    perimetro_promedio_um: number | null;
+    circularidad_promedio: number | null;
+    convexidad_promedio: number | null;
+  };
+  distribucion: {
+    n1: Distribucion[];
+    n2: Distribucion[];
+    n3: Distribucion[];
+    n4: Distribucion[];
+  };
+};
+
+type Envelope<T> = {
+  success: boolean;
+  status: number;
+  results: T;
+  error?: unknown;
+  count?: number;
+  next?: string | null;
+  previous?: string | null;
+};
+
+type RequestOptions = RequestInit & { auth?: boolean };
+
+export class ApiError extends Error {
+  status: number;
+
+  constructor(message: string, status = 0) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function leerSesion(): Sesion | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as Partial<Sesion>;
+    if (!value.access || !value.refresh || !value.user) return null;
+    return value as Sesion;
+  } catch {
+    return null;
+  }
+}
+
+export function guardarSesion(session: Sesion): void {
+  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+}
+
+export function limpiarSesion(): void {
+  if (typeof window !== "undefined") window.localStorage.removeItem(STORAGE_KEY);
+}
+
+function buildUrl(path: string): string {
+  if (/^https?:\/\//.test(path)) return path;
+  return `${API_URL}/${path.replace(/^\/+/, "")}`;
+}
+
+function mensajeDeError(payload: unknown, status: number): string {
+  if (typeof payload === "object" && payload !== null && "error" in payload) {
+    let error = (payload as { error: unknown }).error;
+    if (typeof error === "string") {
+      try {
+        error = JSON.parse(error);
+      } catch {
+        return String(error);
+      }
+    }
+    if (typeof error === "string") return error;
+    if (typeof error === "object" && error !== null) {
+      const messages = Object.values(error).flatMap((value) =>
+        Array.isArray(value) ? value.map(String) : [String(value)],
+      );
+      if (messages.length) return messages.join(" ");
+    }
+  }
+  if (status === 401) return "Las credenciales no son válidas o la sesión expiró.";
+  if (status === 403) return "No tienes permisos para realizar esta acción.";
+  if (status === 404) return "El recurso solicitado no existe.";
+  if (status >= 500) return "El servidor no pudo completar la operación. Inténtalo nuevamente.";
+  return `La solicitud no pudo completarse (HTTP ${status}).`;
+}
+
+async function leerPayload(response: Response): Promise<unknown> {
+  const text = await response.text();
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return text;
+  }
+}
+
+let refreshPromise: Promise<Sesion | null> | null = null;
+
+function renovarSesion(): Promise<Sesion | null> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    const current = leerSesion();
+    if (!current) return null;
+    try {
+      const response = await fetch(buildUrl("/auth/token/refresh/"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh: current.refresh }),
+      });
+      const payload = (await leerPayload(response)) as Envelope<Omit<Sesion, "user"> | Partial<Sesion>> | null;
+      if (!response.ok || !payload?.results?.access) {
+        limpiarSesion();
+        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+        return null;
+      }
+      const next: Sesion = {
+        access: payload.results.access,
+        refresh: payload.results.refresh || current.refresh,
+        user: "user" in payload.results && payload.results.user ? payload.results.user : current.user,
+      };
+      guardarSesion(next);
+      return next;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
+async function fetchApi(path: string, options: RequestOptions = {}, retry = true): Promise<Response> {
+  const { auth = true, headers: originalHeaders, ...init } = options;
+  const headers = new Headers(originalHeaders);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const session = leerSesion();
+  if (auth && session) headers.set("Authorization", `Bearer ${session.access}`);
+
+  let response: Response;
+  try {
+    response = await fetch(buildUrl(path), { ...init, headers });
+  } catch {
+    throw new ApiError("No se pudo conectar con el backend. Comprueba que esté activo.");
+  }
+
+  if (response.status === 401 && auth && retry) {
+    const renewed = await renovarSesion();
+    if (!renewed) throw new ApiError("Tu sesión expiró. Inicia sesión nuevamente.", 401);
+    return fetchApi(path, options, false);
+  }
+  return response;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const response = await fetchApi(path, options);
+  const payload = await leerPayload(response);
+  if (!response.ok) throw new ApiError(mensajeDeError(payload, response.status), response.status);
+  if (payload === null) return undefined as T;
+  if (typeof payload === "object" && payload !== null && "results" in payload) {
+    return (payload as Envelope<T>).results;
+  }
+  return payload as T;
+}
+
+async function listarTodo<T>(path: string): Promise<T[]> {
+  const items: T[] = [];
+  let next: string | null = path;
+  let pages = 0;
+  while (next && pages < 100) {
+    const response = await fetchApi(next);
+    const payload = (await leerPayload(response)) as Envelope<T[]> | null;
+    if (!response.ok || !payload) throw new ApiError(mensajeDeError(payload, response.status), response.status);
+    items.push(...payload.results);
+    next = payload.next || null;
+    pages += 1;
+  }
+  return items;
+}
+
+export async function registrar(nombre_completo: string, email: string, password: string): Promise<Sesion> {
+  return apiRequest<Sesion>("/auth/registro/", {
+    method: "POST",
+    auth: false,
+    body: JSON.stringify({ nombre_completo, email, password }),
+  });
+}
+
+export async function iniciarSesion(email: string, password: string): Promise<Sesion> {
+  return apiRequest<Sesion>("/auth/token/", {
+    method: "POST",
+    auth: false,
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export function obtenerPerfil(): Promise<Usuario> {
+  return apiRequest<Usuario>("/auth/perfil/");
+}
+
+export async function cerrarSesion(): Promise<void> {
+  const session = leerSesion();
+  if (!session) return;
+  await apiRequest("/auth/cerrar-sesion/", {
+    method: "POST",
+    body: JSON.stringify({ refresh: session.refresh }),
+  });
+}
+
+export function listarMuestras(): Promise<Muestra[]> {
+  return listarTodo<Muestra>("/muestras/");
+}
+
+export function crearMuestra(input: MuestraInput): Promise<Muestra> {
+  return apiRequest<Muestra>("/muestras/", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function listarAnalisis(filters: { estado?: string; fecha_desde?: string; fecha_hasta?: string } = {}): Promise<Analisis[]> {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value && value !== "todos") params.set(key, value);
+  });
+  const query = params.toString();
+  return listarTodo<Analisis>(`/analisis/${query ? `?${query}` : ""}`);
+}
+
+export function obtenerAnalisis(id: number): Promise<Analisis> {
+  return apiRequest<Analisis>(`/analisis/${id}/`);
+}
+
+export function obtenerReporte(id: number): Promise<Reporte> {
+  return apiRequest<Reporte>(`/analisis/${id}/reporte/`);
+}
+
+export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: string): Promise<Analisis> {
+  const body = new FormData();
+  body.append("muestra_id", String(muestraId));
+  body.append("canal_led", canalLed);
+  body.append("imagen", imagen, imagen.name);
+  return apiRequest<Analisis>("/analisis/", { method: "POST", body });
+}
+
+export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string }): Promise<void> {
+  const params = new URLSearchParams();
+  if (filters.analisis) params.set("analisis", String(filters.analisis));
+  if (filters.muestra) params.set("muestra", filters.muestra);
+  const response = await fetchApi(`/resultados/exportar/?${params.toString()}`);
+  if (!response.ok) {
+    const payload = await leerPayload(response);
+    throw new ApiError(mensajeDeError(payload, response.status), response.status);
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filters.muestra ? `resultados_${filters.muestra}.csv` : `resultados_analisis_${filters.analisis}.csv`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+
+export type DatasetVersion = {
+  id_dataset: number;
+  nombre: string;
+  version: string;
+  descripcion: string | null;
+  archivo_url: string | null;
+  total_imagenes: number;
+  fecha_creacion: string;
+};
+
+export type Entrenamiento = {
+  id_entrenamiento: number;
+  dataset: number;
+  dataset_nombre: string;
+  dataset_version: string;
+  dataset_imagenes: number;
+  version: string;
+  estado: "EN_COLA" | "ENTRENANDO" | "COMPLETADO" | "ERROR";
+  epocas_totales: number;
+  epoca_actual: number;
+  metricas: Record<string, number>;
+  modelo_url: string | null;
+  error: string;
+  activo: boolean;
+  fecha_inicio: string;
+  fecha_fin: string | null;
+};
+
+export type ModeloActual = {
+  version: string;
+  ruta: string;
+  imagen_size: number;
+  confianza: number;
+  um_por_pixel: number;
+  entrenamiento_activo: number | null;
+  metricas: Record<string, number>;
+};
+
+export function listarUsuarios(): Promise<Usuario[]> {
+  return listarTodo<Usuario>("/admin/usuarios/");
+}
+
+export function crearUsuario(input: {
+  nombre_completo: string;
+  username: string;
+  email: string;
+  password: string;
+  rol: string;
+  activo: boolean;
+}): Promise<Usuario> {
+  return apiRequest<Usuario>("/admin/usuarios/", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function actualizarUsuario(id: number, input: { nombre_completo: string; rol: string; activo: boolean }): Promise<Usuario> {
+  return apiRequest<Usuario>(`/admin/usuarios/${id}/`, { method: "PATCH", body: JSON.stringify(input) });
+}
+
+export function listarDatasets(): Promise<DatasetVersion[]> {
+  return listarTodo<DatasetVersion>("/admin/datasets/");
+}
+
+export function crearDataset(input: { nombre: string; version: string; descripcion: string; archivo: File }): Promise<DatasetVersion> {
+  const body = new FormData();
+  body.append("nombre", input.nombre);
+  body.append("version", input.version);
+  body.append("descripcion", input.descripcion);
+  body.append("archivo", input.archivo, input.archivo.name);
+  return apiRequest<DatasetVersion>("/admin/datasets/", { method: "POST", body });
+}
+
+export function listarEntrenamientos(): Promise<Entrenamiento[]> {
+  return listarTodo<Entrenamiento>("/admin/entrenamientos/");
+}
+
+export function crearEntrenamiento(datasetId: number, epocas: number): Promise<Entrenamiento> {
+  return apiRequest<Entrenamiento>("/admin/entrenamientos/", {
+    method: "POST",
+    body: JSON.stringify({ dataset_id: datasetId, epocas }),
+  });
+}
+
+export function obtenerEntrenamiento(id: number): Promise<Entrenamiento> {
+  return apiRequest<Entrenamiento>(`/admin/entrenamientos/${id}/`);
+}
+
+export function activarEntrenamiento(id: number): Promise<Entrenamiento> {
+  return apiRequest<Entrenamiento>(`/admin/entrenamientos/${id}/activar/`, { method: "POST" });
+}
+
+export function obtenerModeloActual(): Promise<ModeloActual> {
+  return apiRequest<ModeloActual>("/admin/modelo/");
+}

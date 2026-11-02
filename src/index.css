@@ -1,0 +1,165 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Design tokens — ivory / ink / petrol */
+    --paper: #f4f1ea;
+    --paper-soft: #ece8de;
+    --ink: #131d1b;
+    --ink-soft: #46514d;
+    --petrol: #0c5f54;
+    --petrol-deep: #0a3f39;
+    --ochre: #c08a3e;
+    --coral: #c96a4e;
+    --line: rgba(19, 29, 27, 0.22);
+    --line-strong: rgba(19, 29, 27, 0.85);
+    --ease-out: cubic-bezier(0.25, 0, 0, 1);
+
+    /* shadcn bridge */
+    --background: 42 26% 94%;
+    --foreground: 168 22% 9%;
+    --card: 42 26% 94%;
+    --card-foreground: 168 22% 9%;
+    --popover: 42 26% 94%;
+    --popover-foreground: 168 22% 9%;
+    --primary: 168 22% 9%;
+    --primary-foreground: 42 26% 94%;
+    --secondary: 40 17% 90%;
+    --secondary-foreground: 168 22% 9%;
+    --muted: 40 17% 90%;
+    --muted-foreground: 160 6% 30%;
+    --accent: 40 17% 90%;
+    --accent-foreground: 168 22% 9%;
+    --destructive: 12 52% 42%;
+    --destructive-foreground: 42 26% 94%;
+    --border: 168 10% 75%;
+    --input: 168 10% 75%;
+    --ring: 171 78% 21%;
+    --radius: 0.125rem;
+    --sidebar-background: 42 26% 94%;
+    --sidebar-foreground: 168 22% 9%;
+    --sidebar-primary: 171 78% 21%;
+    --sidebar-primary-foreground: 42 26% 94%;
+    --sidebar-accent: 40 17% 90%;
+    --sidebar-accent-foreground: 168 22% 9%;
+    --sidebar-border: 168 10% 75%;
+    --sidebar-ring: 171 78% 21%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    scroll-behavior: smooth;
+  }
+  body {
+    background-color: var(--paper);
+    color: var(--ink);
+    font-family: "Instrument Sans", ui-sans-serif, system-ui, sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+  ::selection {
+    background: var(--petrol);
+    color: var(--paper);
+  }
+  :focus-visible {
+    outline: 2px solid var(--petrol);
+    outline-offset: 3px;
+  }
+}
+
+@layer utilities {
+  .font-display {
+    font-family: "Fraunces", Georgia, serif;
+    font-weight: 300;
+  }
+  .font-mono-sci {
+    font-family: "Space Mono", ui-monospace, monospace;
+  }
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+/* Scroll reveal — content visible by default, enhanced when JS marks it */
+.reveal {
+  opacity: 1;
+}
+.reveal.will-reveal {
+  opacity: 0;
+  transform: translateY(28px);
+  transition: opacity 0.7s var(--ease-out), transform 0.7s var(--ease-out);
+}
+.reveal.will-reveal.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Nav link dot indicator */
+.nav-link {
+  position: relative;
+  transition: color 0.2s var(--ease-out);
+}
+.nav-link::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--petrol);
+  transform: translateX(-50%) scale(0);
+  transition: transform 0.2s var(--ease-out);
+}
+.nav-link:hover::after,
+.nav-link[data-active="true"]::after {
+  transform: translateX(-50%) scale(1);
+}
+
+/* Underline sweep for editorial text links */
+.link-sweep {
+  position: relative;
+  display: inline-block;
+}
+.link-sweep::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 100%;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 0.25s var(--ease-out);
+}
+.link-sweep:hover::after,
+.link-sweep:focus-visible::after {
+  transform: scaleX(1);
+  transform-origin: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal.will-reveal {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
