@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reporte } from "./api";
-import { combinarDistribuciones, promedioPonderado } from "./reporte";
+import { combinarDistribuciones, promedioPonderado, mediana, histogramaConfianza, histogramaAreas, dispersionDetecciones, type ParticleRow } from "./reporte";
 
 function reporte(id: number, total: number, area: number, fibras: number, fragmentos: number): Reporte {
   return {
@@ -45,5 +45,31 @@ describe("consolidación de reportes", () => {
   it("calcula promedios ponderados por el número de partículas", () => {
     expect(promedioPonderado([{ valor: 100, peso: 3 }, { valor: 200, peso: 2 }])).toBe(140);
     expect(promedioPonderado([{ valor: null, peso: 0 }])).toBeNull();
+  });
+});
+
+describe("estadísticas de detecciones reales", () => {
+  const particulas = [
+    { id_particula: 1, id_analisis: 1, imagen: "img.png", imagen_indice: 0, area_um2: "100", confianza_n4: "0.25", clase_n4: "FIBRA" },
+    { id_particula: 2, id_analisis: 1, imagen: "img.png", imagen_indice: 0, area_um2: "150", confianza_n4: "0.45", clase_n4: "FRAGMENTO" },
+    { id_particula: 3, id_analisis: 1, imagen: "img.png", imagen_indice: 0, area_um2: "100000", confianza_n4: "0.80", clase_n4: "FIBRA" },
+  ] as ParticleRow[];
+
+  it("calcula la mediana sin verse alterada por el extremo", () => {
+    expect(mediana([100, 150, 100000])).toBe(150);
+    expect(mediana([])).toBeNull();
+  });
+
+  it("cuenta exactamente las detecciones por intervalo de confianza", () => {
+    const bins = histogramaConfianza(particulas);
+    expect(bins.reduce((total, item) => total + item.cantidad, 0)).toBe(3);
+    expect(bins[2].cantidad).toBe(1);
+    expect(bins[4].cantidad).toBe(1);
+    expect(bins[8].cantidad).toBe(1);
+  });
+
+  it("mantiene todas las detecciones en el histograma de áreas y la dispersión", () => {
+    expect(histogramaAreas(particulas).reduce((total, item) => total + item.cantidad, 0)).toBe(3);
+    expect(dispersionDetecciones(particulas)).toHaveLength(3);
   });
 });

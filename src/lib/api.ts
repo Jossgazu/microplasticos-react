@@ -1,4 +1,13 @@
-const API_URL = import.meta.env.VITE_API_URL
+function normalizarApiUrl(value: string | undefined): string {
+  const configurada = value?.trim().replace(/\/+$/, "") || "";
+  if (!configurada) return "/api/v1";
+  const url = configurada.startsWith("/") || /^https?:\/\//i.test(configurada)
+    ? configurada
+    : `https://${configurada}`;
+  return /\/api\/v1$/i.test(url) ? url : `${url}/api/v1`;
+}
+
+const API_URL = normalizarApiUrl(import.meta.env.VITE_API_URL);
 const STORAGE_KEY = "microplasticos.auth.v1";
 export const SESSION_EXPIRED_EVENT = "microplasticos:session-expired";
 
@@ -56,6 +65,7 @@ export type Particula = {
   confianza_n3: string;
   clase_n4: string;
   confianza_n4: string;
+  bbox_xyxy: number[] | null;
 };
 
 export type Analisis = {
@@ -340,10 +350,11 @@ export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: stri
   return apiRequest<Analisis>("/analisis/", { method: "POST", body });
 }
 
-export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string }): Promise<void> {
+export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[] }): Promise<void> {
   const params = new URLSearchParams();
   if (filters.analisis) params.set("analisis", String(filters.analisis));
   if (filters.muestra) params.set("muestra", filters.muestra);
+  if (filters.analisisIds?.length) params.set("analisis_ids", filters.analisisIds.join(","));
   const response = await fetchApi(`/resultados/exportar/?${params.toString()}`);
   if (!response.ok) {
     const payload = await leerPayload(response);
@@ -353,7 +364,7 @@ export async function descargarResultadosCsv(filters: { analisis?: number; muest
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = filters.muestra ? `resultados_${filters.muestra}.csv` : `resultados_analisis_${filters.analisis}.csv`;
+  anchor.download = filters.muestra ? `resultados_${filters.muestra}.csv` : filters.analisisIds?.length === 1 ? `resultados_analisis_${filters.analisisIds[0]}.csv` : "resultados_analisis_seleccionados.csv";
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

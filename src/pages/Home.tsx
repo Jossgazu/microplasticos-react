@@ -3,7 +3,6 @@ import Navbar, { type ViewKey } from "../components/Navbar";
 import Hero from "../sections/Hero";
 import Manifesto from "../sections/Manifesto";
 import Pipeline from "../sections/Pipeline";
-import Specimens from "../sections/Specimens";
 import Authors from "../sections/Authors";
 import Footer from "../sections/Footer";
 import LoginPage from "./LoginPage";
@@ -107,7 +106,6 @@ export default function Home() {
         <Hero onExplore={() => document.getElementById("metodo")?.scrollIntoView({ behavior: "smooth" })} />
         <Manifesto />
         <Pipeline />
-        <Specimens />
         <Authors />
       </main>
       <Footer onNavigate={(next: ViewKey) => navigate(next)} onOpenAuth={openAuth} />

@@ -50,7 +50,7 @@ describe("cliente API", () => {
     expect(result.user.email).toBe(user.email);
     expect(leerSesion()?.refresh).toBe("refresco");
     expect(fetchMock).toHaveBeenCalledWith(
-      "http://localhost:8000/api/v1/auth/token/",
+      expect.stringContaining("/api/v1/auth/token/"),
       expect.objectContaining({ method: "POST" }),
     );
   });

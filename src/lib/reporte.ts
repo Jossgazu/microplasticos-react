@@ -1,6 +1,86 @@
 import type { Analisis, Distribucion, Particula, Reporte } from "./api";
 
-export type ParticleRow = Particula & { id_analisis: number; imagen: string };
+export type ParticleRow = Particula & { id_analisis: number; imagen: string; imagen_indice: number };
+
+export const UMBRAL_REVISION = 0.4;
+
+export function numeroValido(valor: string | number | null | undefined): number | null {
+  if (valor === null || valor === undefined || valor === "") return null;
+  const numero = Number(valor);
+  return Number.isFinite(numero) ? numero : null;
+}
+
+export function mediana(valores: number[]): number | null {
+  const validos = valores.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!validos.length) return null;
+  const medio = Math.floor(validos.length / 2);
+  return validos.length % 2 ? validos[medio] : (validos[medio - 1] + validos[medio]) / 2;
+}
+
+export function confianzaDetecciones(filas: ParticleRow[]): number[] {
+  return filas.map((particula) => numeroValido(particula.confianza_n4))
+    .filter((valor): valor is number => valor !== null && valor >= 0 && valor <= 1);
+}
+
+export function areasDetecciones(filas: ParticleRow[]): number[] {
+  return filas.map((particula) => numeroValido(particula.area_um2))
+    .filter((valor): valor is number => valor !== null && valor > 0);
+}
+
+export function histogramaConfianza(filas: ParticleRow[]) {
+  const conteos = Array(10).fill(0) as number[];
+  confianzaDetecciones(filas).forEach((valor) => {
+    conteos[Math.min(9, Math.floor(valor * 10))] += 1;
+  });
+  return conteos.map((cantidad, i) => ({
+    rango: `${(i / 10).toFixed(1)}–${((i + 1) / 10).toFixed(1)}`,
+    cantidad,
+  }));
+}
+
+function etiquetaArea(valor: number): string {
+  return Intl.NumberFormat("es-PE", { maximumFractionDigits: 1, notation: valor >= 10000 ? "compact" : "standard" }).format(valor);
+}
+
+export function histogramaAreas(filas: ParticleRow[], intervalos = 6) {
+  const areas = areasDetecciones(filas);
+  if (!areas.length) return [];
+  const minimo = Math.min(...areas);
+  const maximo = Math.max(...areas);
+  if (minimo === maximo) return [{ rango: etiquetaArea(minimo), cantidad: areas.length }];
+
+  // Una escala logarítmica evita ocultar la mayoría de cajas cuando hay valores extremos.
+  const usarLog = maximo / minimo >= 20;
+  const transformar = (valor: number) => usarLog ? Math.log10(valor) : valor;
+  const inicio = transformar(minimo);
+  const amplitud = (transformar(maximo) - inicio) / intervalos;
+  const conteos = Array(intervalos).fill(0) as number[];
+  areas.forEach((area) => {
+    const indice = Math.min(intervalos - 1, Math.floor((transformar(area) - inicio) / amplitud));
+    conteos[indice]++;
+  });
+  return conteos.map((cantidad, i) => {
+    const desde = inicio + i * amplitud;
+    const hasta = inicio + (i + 1) * amplitud;
+    const invertido = (valor: number) => usarLog ? 10 ** valor : valor;
+    return { rango: `${etiquetaArea(invertido(desde))}–${etiquetaArea(invertido(hasta))}`, cantidad };
+  });
+}
+
+export function dispersionDetecciones(filas: ParticleRow[]) {
+  return filas.flatMap((particula) => {
+    const area = numeroValido(particula.area_um2);
+    const confianza = numeroValido(particula.confianza_n4);
+    if (area === null || area <= 0 || confianza === null || confianza < 0 || confianza > 1) return [];
+    return [{
+      area,
+      confianza,
+      id: particula.id_particula,
+      clase: particula.clase_n4,
+      imagen: particula.imagen,
+    }];
+  });
+}
 
 export function combinarDistribuciones(reportes: Reporte[], nivel: "n1" | "n2" | "n3" | "n4"): Distribucion[] {
   const totals = new Map<string, number>();
@@ -18,9 +98,10 @@ export function promedioPonderado(valores: { valor: number | null; peso: number 
 }
 
 export function filasDeParticulas(analisis: Analisis[]): ParticleRow[] {
-  return analisis.flatMap((item) => item.particulas.map((particula) => ({
+  return analisis.flatMap((item, indice) => item.particulas.map((particula) => ({
     ...particula,
     id_analisis: item.id_analisis,
     imagen: item.ruta_imagen_original?.split("/").pop() || `Análisis #${item.id_analisis}`,
+    imagen_indice: indice,
   })));
 }

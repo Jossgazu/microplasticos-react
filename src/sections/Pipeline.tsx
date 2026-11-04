@@ -2,22 +2,22 @@ const STEPS = [
   {
     n: "01",
     title: "Muestreo activo",
-    body: "Filtros instalados en un conducto por el que circula el aire capturan las partículas suspendidas en Carumas, Calacoa y San Cristóbal.",
+    body: "Se recolectan muestras ambientales para su observación mediante microscopía.",
   },
   {
     n: "02",
     title: "Micrografía",
-    body: "El instituto obtiene imágenes microscópicas en formato CZI, convertidas a PNG de más de 2000 píxeles de ancho para su análisis.",
+    body: "Las imágenes microscópicas se preparan y cargan en la plataforma para su análisis.",
   },
   {
     n: "03",
-    title: "Anotación y referencia",
-    body: "Cada partícula se registra de forma manual —tamaño, forma y color— en una fila por partícula, la verdad de referencia del sistema.",
+    title: "Procesamiento",
+    body: "El servicio de inferencia procesa la imagen y calcula los recortes asociados a cada detección.",
   },
   {
     n: "04",
-    title: "Modelo YOLO11-seg",
-    body: "Segmentación de instancias para localizar y delimitar cada partícula, con conteo automático y extracción de tamaño en µm, forma y color RGB.",
+    title: "Detección con YOLO11",
+    body: "El modelo detecta fibras y fragmentos mediante cajas delimitadoras y devuelve su puntuación de confianza.",
   },
 ];
 

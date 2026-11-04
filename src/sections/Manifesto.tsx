@@ -6,36 +6,12 @@ export default function Manifesto() {
           El problema
         </p>
         <h2 className="reveal font-display mt-8 max-w-[22ch] text-balance text-[clamp(1.9rem,4.6vw,4rem)] leading-[1.08] tracking-[-0.01em]">
-          El análisis manual de microplásticos toma horas de laboratorio.
+          El análisis de micrografías requiere revisar cada detección.
           <span className="text-[var(--paper)]/45">
             {" "}
-            La inteligencia artificial lo reduce a segundos por imagen, sin
-            perder el detalle partícula por partícula.
+            El sistema permite consultar los resultados del modelo y revisar cada imagen procesada.
           </span>
         </h2>
-        <div className="reveal mt-14 grid gap-10 border-t border-[var(--paper)]/15 pt-10 md:grid-cols-3">
-          <div>
-            <p className="font-display text-5xl text-[var(--paper)]">97</p>
-            <p className="mt-2 max-w-[30ch] text-sm leading-relaxed text-[var(--paper)]/60">
-              Imágenes microscópicas de muestras reales, convertidas de CZI a
-              PNG para el análisis.
-            </p>
-          </div>
-          <div>
-            <p className="font-display text-5xl text-[var(--paper)]">3</p>
-            <p className="mt-2 max-w-[30ch] text-sm leading-relaxed text-[var(--paper)]/60">
-              Zonas de muestreo activo en Moquegua: Carumas, Calacoa y San
-              Cristóbal.
-            </p>
-          </div>
-          <div>
-            <p className="font-display text-5xl text-[var(--paper)]">1</p>
-            <p className="mt-2 max-w-[30ch] text-sm leading-relaxed text-[var(--paper)]/60">
-              Modelo propio —YOLO11-seg— entrenado por los autores para
-              segmentar y contar cada partícula.
-            </p>
-          </div>
-        </div>
       </div>
     </section>
   );

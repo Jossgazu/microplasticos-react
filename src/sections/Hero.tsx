@@ -12,7 +12,7 @@ export default function Hero({ onExplore }: Props) {
         <p className="reveal font-mono-sci text-[10px] uppercase leading-relaxed tracking-[0.24em] text-[var(--ink-soft)]">
           Tesis de investigación
           <br />
-          Lima · 2026
+          Investigación · 2026
         </p>
         <p className="reveal hidden text-right font-mono-sci text-[10px] uppercase leading-relaxed tracking-[0.24em] text-[var(--ink-soft)] sm:block">
           Caracterización de imágenes
@@ -26,7 +26,7 @@ export default function Hero({ onExplore }: Props) {
         <p className="reveal max-w-[34ch] border-l border-[var(--line-strong)] pl-5 text-[15px] leading-relaxed text-[var(--ink-soft)] md:text-base">
           Sistema web para la cuantificación y caracterización de
           microplásticos aerotransportados en la región Moquegua, mediante
-          segmentación de imágenes microscópicas con inteligencia artificial.
+          detección en imágenes microscópicas con inteligencia artificial.
         </p>
       </div>
 
@@ -43,8 +43,8 @@ export default function Hero({ onExplore }: Props) {
         <div className="reveal mt-8 flex flex-col gap-6 border-t border-[var(--line)] pt-6 sm:flex-row sm:items-end sm:justify-between">
           <p className="max-w-[46ch] text-sm leading-relaxed text-[var(--ink-soft)] md:text-[15px]">
             Partículas de menos de 5&nbsp;mm capturadas del aire en filtros.
-            Este proyecto las convierte en datos: cada imagen se segmenta con
-            YOLO11-seg, y cada partícula se mide en tamaño, forma y color.
+            El modelo YOLO11 identifica posibles fibras y fragmentos.
+            El sistema registra detecciones, sus puntuaciones y el tamaño aproximado de sus cajas.
           </p>
           <button
             type="button"
