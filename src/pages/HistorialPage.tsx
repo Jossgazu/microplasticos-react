@@ -27,8 +27,6 @@ export default function HistorialPage({ onOpenAnalysis }: Props) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError("");
     listarAnalisis({ fecha_desde: applied.desde, fecha_hasta: applied.hasta, estado: applied.estado })
       .then((rows) => {
         if (active) setAnalyses(rows);
@@ -48,6 +46,8 @@ export default function HistorialPage({ onOpenAnalysis }: Props) {
   const rows = useMemo(() => analyses.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [analyses, page]);
 
   const applyFilters = () => {
+    setLoading(true);
+    setError("");
     setPage(0);
     setApplied({ desde, hasta, estado });
   };

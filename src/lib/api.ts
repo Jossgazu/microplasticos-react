@@ -384,11 +384,12 @@ export type DatasetVersion = {
 
 export type Entrenamiento = {
   id_entrenamiento: number;
-  dataset: number;
-  dataset_nombre: string;
-  dataset_version: string;
-  dataset_imagenes: number;
+  dataset: number | null;
+  dataset_nombre: string | null;
+  dataset_version: string | null;
+  dataset_imagenes: number | null;
   version: string;
+  origen: "ENTRENADO" | "IMPORTADO";
   estado: "EN_COLA" | "ENTRENANDO" | "COMPLETADO" | "ERROR";
   epocas_totales: number;
   epoca_actual: number;
@@ -403,6 +404,7 @@ export type Entrenamiento = {
 export type ModeloActual = {
   version: string;
   ruta: string;
+  origen: "ENTRENADO" | "IMPORTADO" | "PREDETERMINADO";
   imagen_size: number;
   confianza: number;
   um_por_pixel: number;
@@ -451,6 +453,13 @@ export function crearEntrenamiento(datasetId: number, epocas: number): Promise<E
     method: "POST",
     body: JSON.stringify({ dataset_id: datasetId, epocas }),
   });
+}
+
+export function importarModelo(version: string, archivo: File): Promise<Entrenamiento> {
+  const body = new FormData();
+  body.append("version", version.trim());
+  body.append("archivo", archivo, archivo.name);
+  return apiRequest<Entrenamiento>("/admin/modelos/importar/", { method: "POST", body });
 }
 
 export function obtenerEntrenamiento(id: number): Promise<Entrenamiento> {

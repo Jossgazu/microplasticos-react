@@ -37,3 +37,13 @@ export function formatDate(value: string, includeTime = false): string {
 export function titleCase(value: string): string {
   return value.toLowerCase().replace(/(^|\s|_)(\p{L})/gu, (match) => match.toUpperCase()).replaceAll("_", " ");
 }
+
+export function nombreArchivoAnalisis(url: string | null, id: number): string {
+  if (!url) return `Imagen del análisis #${id}`;
+  try {
+    const nombre = decodeURIComponent(url.split("?")[0].split("/").pop() || "");
+    return nombre || `Imagen del análisis #${id}`;
+  } catch {
+    return `Imagen del análisis #${id}`;
+  }
+}

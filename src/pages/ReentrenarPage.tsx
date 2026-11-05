@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { PageHeader, StatusBadge, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
-import { activarEntrenamiento, ApiError, crearEntrenamiento, listarDatasets, listarEntrenamientos, obtenerEntrenamiento, obtenerModeloActual, type DatasetVersion, type Entrenamiento, type ModeloActual } from "../lib/api";
+import { activarEntrenamiento, ApiError, crearEntrenamiento, importarModelo, listarDatasets, listarEntrenamientos, obtenerEntrenamiento, obtenerModeloActual, type DatasetVersion, type Entrenamiento, type ModeloActual } from "../lib/api";
 import { formatDate } from "../lib/format";
 
-export default function ReentrenarPage() {
+export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?: number | null }) {
   const [datasets, setDatasets] = useState<DatasetVersion[]>([]);
   const [trainings, setTrainings] = useState<Entrenamiento[]>([]);
   const [model, setModel] = useState<ModeloActual | null>(null);
@@ -12,6 +12,11 @@ export default function ReentrenarPage() {
   const [epochs, setEpochs] = useState(50);
   const [loading, setLoading] = useState(true);
   const [launching, setLaunching] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [weights, setWeights] = useState<File | null>(null);
+  const [weightsVersion, setWeightsVersion] = useState("");
+  const [dragging, setDragging] = useState(false);
+  const weightsInput = useRef<HTMLInputElement>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [metricsOpen, setMetricsOpen] = useState(false);
@@ -25,7 +30,7 @@ export default function ReentrenarPage() {
         setDatasets(datasetRows);
         setTrainings(trainingRows);
         setModel(currentModel);
-        if (datasetRows.length) setDatasetId(datasetRows[0].id_dataset);
+        if (datasetRows.length) setDatasetId(datasetRows.some((item) => item.id_dataset === datasetIdInicial) ? datasetIdInicial! : datasetRows[0].id_dataset);
         const latest = trainingRows.find((item) => item.estado === "EN_COLA" || item.estado === "ENTRENANDO") || trainingRows[0];
         if (latest) setSelectedId(latest.id_entrenamiento);
       })
@@ -38,7 +43,7 @@ export default function ReentrenarPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [datasetIdInicial]);
 
   const selected = trainings.find((item) => item.id_entrenamiento === selectedId) || null;
   const running = selected?.estado === "EN_COLA" || selected?.estado === "ENTRENANDO";
@@ -95,17 +100,55 @@ export default function ReentrenarPage() {
     }
   };
 
+  function seleccionarPesos(archivos: FileList | null) {
+    const archivo = archivos?.[0];
+    if (!archivo) return;
+    setError("");
+    setNotice("");
+    if (!archivo.name.toLowerCase().endsWith(".pt") || archivo.size <= 0 || archivo.size > 150 * 1024 * 1024) {
+      setWeights(null);
+      setError("Selecciona un archivo .pt de hasta 150 MB.");
+      return;
+    }
+    setWeights(archivo);
+    if (!weightsVersion.trim()) setWeightsVersion(archivo.name.replace(/\.pt$/i, "").replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 30));
+  }
+
+  async function uploadWeights() {
+    if (!weights || !weightsVersion.trim()) {
+      setError("Selecciona los pesos .pt e indica su versión.");
+      return;
+    }
+    setImporting(true);
+    setError("");
+    setNotice("");
+    try {
+      const imported = await importarModelo(weightsVersion, weights);
+      setTrainings((current) => [imported, ...current]);
+      setSelectedId(imported.id_entrenamiento);
+      setWeights(null);
+      setWeightsVersion("");
+      if (weightsInput.current) weightsInput.current.value = "";
+      setNotice(`Modelo ${imported.version} almacenado. Revisa y activa la nueva versión cuando corresponda.`);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "No se pudo cargar el modelo.");
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const pct = selected ? Math.round((selected.epoca_actual / selected.epocas_totales) * 100) : 0;
   const metrics = selected?.metricas && Object.keys(selected.metricas).length ? selected.metricas : model?.metricas || {};
 
   return (
     <div>
-      <PageHeader eyebrow="Administración" title="Reentrenamiento" accent="del modelo" description="Ejecuta un entrenamiento YOLO real sobre un dataset registrado y consulta su progreso persistente." />
+      <PageHeader eyebrow="Administración" title="Modelos y" accent="reentrenamiento" description="Importa pesos YOLO .pt, activa versiones verificadas o entrena con un dataset registrado." />
 
       <div className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] md:grid-cols-2">
         <div className="bg-[var(--paper)] p-6 md:p-8">
           <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Versión activa</p>
           <p className="font-display mt-2 text-4xl">{loading ? "…" : model?.version || "No disponible"}</p>
+          <p className="mt-2 text-xs text-[var(--ink-soft)]">Origen: {model?.origen === "IMPORTADO" ? "Archivo cargado" : model?.origen === "ENTRENADO" ? "Reentrenamiento" : "Modelo inicial"}</p>
           <ul className="mt-5 space-y-2 font-mono-sci text-[11px] text-[var(--ink-soft)]">
             <li className="border-t border-[var(--line)] pt-2">Imagen de entrada: {model?.imagen_size || "—"} px</li>
             <li className="border-t border-[var(--line)] pt-2">Confianza mínima: {model?.confianza ?? "—"}</li>
@@ -121,22 +164,50 @@ export default function ReentrenarPage() {
         </div>
       </div>
 
+      <section className="mt-8 border border-[var(--line-strong)] p-6 md:p-8">
+        <h2 className="font-display text-2xl">Importar nueva versión del modelo</h2>
+        <p className="mt-2 text-sm text-[var(--ink-soft)]">Carga un checkpoint de detección YOLO con las clases fibra y fragmento. Se almacena sin sustituir el modelo activo.</p>
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label="Cargar pesos .pt"
+          onClick={() => weightsInput.current?.click()}
+          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); weightsInput.current?.click(); } }}
+          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => { event.preventDefault(); setDragging(false); seleccionarPesos(event.dataTransfer.files); }}
+          className={`mt-5 cursor-pointer border-2 border-dashed px-5 py-10 text-center transition-colors ${dragging ? "border-[var(--petrol)] bg-[var(--paper-soft)]" : "border-[var(--line)] hover:bg-[var(--paper-soft)]"}`}>
+          <p className="font-display text-xl">{weights ? weights.name : "Arrastra best.pt o selecciónalo aquí"}</p>
+          <p className="mt-2 text-xs text-[var(--ink-soft)]">{weights ? (weights.size / 1024 / 1024).toFixed(1) + " MB · listo para importar" : "Checkpoint .pt · hasta 150 MB"}</p>
+          <input type="file" className="sr-only" ref={weightsInput} accept=".pt" onChange={(event) => seleccionarPesos(event.target.files)} tabIndex={-1} />
+        </div>
+        <div className="mt-4 grid items-end gap-4 sm:grid-cols-[1fr_auto]">
+          <Field label="Versión del modelo" required>
+            <input value={weightsVersion} onChange={(event) => setWeightsVersion(event.target.value)} maxLength={30} placeholder="yolo11-mp-v2" className={inputCls} />
+          </Field>
+          <button type="button" onClick={() => void uploadWeights()} disabled={importing || !weights || !weightsVersion.trim()} className={btnPrimary}>
+            {importing ? "Importando…" : "Guardar modelo .pt"}
+          </button>
+        </div>
+        <p className="mt-3 text-xs text-[var(--ink-soft)]">Por seguridad, importa únicamente pesos de confianza: los checkpoints PyTorch pueden ejecutar código al cargarse. La validación del detector se realiza antes de activarlo.</p>
+      </section>
+
       <div className="mt-8 border border-[var(--line-strong)] p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <div>
             <p className="font-mono-sci text-[11px] uppercase tracking-[0.18em] text-[var(--ink-soft)]">Estado del trabajo</p>
-            <p className="mt-2 font-display text-2xl">{selected?.version || "Ningún entrenamiento seleccionado"}</p>
+          <p className="mt-2 font-display text-2xl">{selected?.version || "Ningún modelo seleccionado"}</p>
           </div>
           {selected && <StatusBadge status={selected.estado === "ENTRENANDO" ? "En proceso" : selected.estado === "EN_COLA" ? "En cola" : selected.estado === "COMPLETADO" ? "Completado" : "Error"} />}
-          <p className="font-display text-2xl text-[var(--petrol)]">{pct}%</p>
+          {selected?.origen !== "IMPORTADO" && <p className="font-display text-2xl text-[var(--petrol)]">{pct}%</p>}
         </div>
-        <div className="mt-4 h-2 w-full border border-[var(--line-strong)]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progreso del reentrenamiento"><div className="h-full bg-[var(--petrol)] transition-[width]" style={{ width: `${pct}%` }} /></div>
-        {selected && <p className="mt-3 font-mono-sci text-[11px] text-[var(--ink-soft)]">Época {selected.epoca_actual} de {selected.epocas_totales} · iniciado {formatDate(selected.fecha_inicio, true)}</p>}
+        {selected?.origen !== "IMPORTADO" && <div className="mt-4 h-2 w-full border border-[var(--line-strong)]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progreso del reentrenamiento"><div className="h-full bg-[var(--petrol)] transition-[width]" style={{ width: `${pct}%` }} /></div>}
+        {selected && <p className="mt-3 font-mono-sci text-[11px] text-[var(--ink-soft)]">{selected.origen === "IMPORTADO" ? "Archivo importado" : `Época ${selected.epoca_actual} de ${selected.epocas_totales}`} · {formatDate(selected.fecha_inicio, true)}</p>}
         {selected?.estado === "ERROR" && <p role="alert" className="mt-4 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{selected.error || "El entrenamiento falló."}</p>}
-        {selected?.estado === "COMPLETADO" && <p role="status" className="mt-4 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">Entrenamiento finalizado. Revisa las métricas antes de activar sus pesos.</p>}
+        {selected?.estado === "COMPLETADO" && !selected.activo && <p role="status" className="mt-4 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">Pesos disponibles para validación y activación.</p>}
       </div>
 
-      {trainings.length > 0 && <label className="mt-6 block max-w-md"><span className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Historial de trabajos</span><select value={selectedId || ""} onChange={(event) => setSelectedId(Number(event.target.value))} className={`${inputCls} mt-2 cursor-pointer`}>{trainings.map((training) => <option key={training.id_entrenamiento} value={training.id_entrenamiento}>{training.version} · {training.estado}{training.activo ? " · ACTIVO" : ""}</option>)}</select></label>}
+      {trainings.length > 0 && <label className="mt-6 block max-w-md"><span className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Historial de modelos</span><select value={selectedId || ""} onChange={(event) => setSelectedId(Number(event.target.value))} className={`${inputCls} mt-2 cursor-pointer`}>{trainings.map((training) => <option key={training.id_entrenamiento} value={training.id_entrenamiento}>{training.version} · {training.origen === "IMPORTADO" ? "Importado" : training.estado}{training.activo ? " · ACTIVO" : ""}</option>)}</select></label>}
 
       {error && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>}
       {notice && <p role="status" className="mt-5 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">{notice}</p>}

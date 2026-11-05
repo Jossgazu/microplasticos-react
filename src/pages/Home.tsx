@@ -1,25 +1,29 @@
-import { useCallback, useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
 import Navbar, { type ViewKey } from "../components/Navbar";
 import Hero from "../sections/Hero";
 import Manifesto from "../sections/Manifesto";
 import Pipeline from "../sections/Pipeline";
 import Authors from "../sections/Authors";
 import Footer from "../sections/Footer";
-import LoginPage from "./LoginPage";
 import AppShell, { type AppView } from "../components/AppShell";
-import PanelPage from "./PanelPage";
-import NuevaMuestraPage from "./NuevaMuestraPage";
 import { EMPTY_SAMPLE, type SampleData } from "../lib/workflow";
-import CargarImagenesPage, { type UploadedImage } from "./CargarImagenesPage";
-import ProgresoPage from "./ProgresoPage";
-import ReportePage from "./ReportePage";
-import HistorialPage from "./HistorialPage";
-import UsuariosPage from "./UsuariosPage";
-import DatasetPage from "./DatasetPage";
-import ReentrenarPage from "./ReentrenarPage";
+import type { UploadedImage } from "./CargarImagenesPage";
 import { useReveal } from "../hooks/useReveal";
 import { useAuth } from "../auth/context";
 import { leerSesion } from "../lib/api";
+
+const LoginPage = lazy(() => import("./LoginPage"));
+const PanelPage = lazy(() => import("./PanelPage"));
+const NuevaMuestraPage = lazy(() => import("./NuevaMuestraPage"));
+const CargarImagenesPage = lazy(() => import("./CargarImagenesPage"));
+const ProgresoPage = lazy(() => import("./ProgresoPage"));
+const ReportePage = lazy(() => import("./ReportePage"));
+const HistorialPage = lazy(() => import("./HistorialPage"));
+const UsuariosPage = lazy(() => import("./UsuariosPage"));
+const DatasetPage = lazy(() => import("./DatasetPage"));
+const ReentrenarPage = lazy(() => import("./ReentrenarPage"));
+
+const cargandoVista = <div role="status" className="p-10 text-center text-sm text-[var(--ink-soft)]">Cargando vista…</div>;
 
 type View = "home" | "login" | AppView;
 
@@ -31,6 +35,7 @@ export default function Home() {
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [channel, setChannel] = useState("BLANCO");
   const [analysisIds, setAnalysisIds] = useState<number[]>([]);
+  const [datasetParaEntrenar, setDatasetParaEntrenar] = useState<number | null>(null);
 
   useReveal(view);
 
@@ -77,7 +82,7 @@ export default function Home() {
   }
 
   if (view === "login" || (!user && view !== "home")) {
-    return <LoginPage initialMode={authMode} onSuccess={() => setView("panel")} onBack={() => setView("home")} />;
+    return <Suspense fallback={cargandoVista}><LoginPage initialMode={authMode} onSuccess={() => setView("panel")} onBack={() => setView("home")} /></Suspense>;
   }
 
   if (view !== "home" && user) {
@@ -86,6 +91,7 @@ export default function Home() {
     if (adminView && !isAdmin) return null;
     return (
       <AppShell view={view} user={user} onNavigate={navigate} onLogout={signOut}>
+        <Suspense fallback={cargandoVista}>
         {view === "panel" && <PanelPage onNavigate={navigate} onOpenAnalysis={openAnalysis} />}
         {view === "nueva" && <NuevaMuestraPage sample={sample} onChange={setSample} onNavigate={navigate} />}
         {view === "cargar" && <CargarImagenesPage sample={sample} images={images} onImagesChange={setImages} onNavigate={navigate} onStart={(selectedChannel) => { setChannel(selectedChannel); setView("progreso"); }} />}
@@ -93,8 +99,9 @@ export default function Home() {
         {view === "reporte" && <ReportePage analysisIds={analysisIds} />}
         {view === "historial" && <HistorialPage onNavigate={navigate} onOpenAnalysis={openAnalysis} />}
         {view === "usuarios" && <UsuariosPage />}
-        {view === "dataset" && <DatasetPage />}
-        {view === "reentrenar" && <ReentrenarPage />}
+        {view === "dataset" && <DatasetPage onTrain={(id) => { setDatasetParaEntrenar(id); navigate("reentrenar"); }} />}
+        {view === "reentrenar" && <ReentrenarPage datasetIdInicial={datasetParaEntrenar} />}
+        </Suspense>
       </AppShell>
     );
   }
@@ -103,7 +110,10 @@ export default function Home() {
     <div className="min-h-[100dvh]">
       <Navbar view="home" onNavigate={(next: ViewKey) => navigate(next)} onOpenAuth={openAuth} />
       <main>
-        <Hero onExplore={() => document.getElementById("metodo")?.scrollIntoView({ behavior: "smooth" })} />
+        <Hero
+          onExplore={() => document.getElementById("metodo")?.scrollIntoView({ behavior: "smooth" })}
+          onStart={() => navigate(user ? "nueva" : "login")}
+        />
         <Manifesto />
         <Pipeline />
         <Authors />

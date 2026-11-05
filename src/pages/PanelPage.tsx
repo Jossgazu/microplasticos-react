@@ -3,7 +3,7 @@ import { PageHeader, StatusBadge, btnPrimary } from "../components/app-ui";
 import type { AppView } from "../components/AppShell";
 import { useAuth } from "../auth/context";
 import { ApiError, listarAnalisis, listarMuestras, type Analisis, type Muestra } from "../lib/api";
-import { formatDate, STATUS_LABELS } from "../lib/format";
+import { formatDate, nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
 
 type Props = {
   onNavigate: (view: AppView) => void;
@@ -85,20 +85,26 @@ export default function PanelPage({ onNavigate, onOpenAnalysis }: Props) {
             </div>
           )}
           {analyses.slice(0, 5).map((analysis, index) => (
-            <div key={analysis.id_analisis} className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 ${index > 0 ? "border-t border-[var(--line)]" : ""}`}>
-              <div className="flex flex-wrap items-baseline gap-4">
-                <span className="font-mono-sci text-[13px] text-[var(--petrol)]">{analysis.muestra.codigo}</span>
-                <StatusBadge status={STATUS_LABELS[analysis.estado] || analysis.estado} />
+            <article key={analysis.id_analisis} className={`grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center ${index > 0 ? "border-t border-[var(--line)]" : ""}`}>
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h3 className="min-w-0 break-words text-sm font-semibold text-[var(--ink)]">
+                    <span className="font-mono-sci text-xs text-[var(--petrol)]">#{analysis.id_analisis}</span>
+                    <span className="mx-2 text-[var(--ink-soft)]">·</span>
+                    {nombreArchivoAnalisis(analysis.ruta_imagen_original, analysis.id_analisis)}
+                  </h3>
+                  <StatusBadge status={STATUS_LABELS[analysis.estado] || analysis.estado} />
+                </div>
+                <p className="text-xs text-[var(--ink-soft)]">Muestra {analysis.muestra.codigo} · {analysis.muestra.punto_monitoreo}</p>
+                <p className="font-mono-sci text-[11px] text-[var(--ink-soft)]">
+                  {formatDate(analysis.fecha_analisis, true)} · {analysis.total_particulas} {analysis.total_particulas === 1 ? "detección" : "detecciones"}
+                </p>
               </div>
-              <div className="flex items-center gap-5">
-                <span className="font-mono-sci text-[10px] uppercase tracking-[0.16em] text-[var(--ink-soft)]">
-                  {formatDate(analysis.fecha_analisis, true)} · {analysis.total_particulas} partículas
-                </span>
-                <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)} className="link-sweep cursor-pointer font-mono-sci text-[11px] uppercase tracking-[0.16em]">
-                  Ver
-                </button>
-              </div>
-            </div>
+              <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)}
+                className="min-h-10 shrink-0 self-start border border-[var(--line-strong)] px-4 py-2 text-xs font-medium transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] sm:self-center">
+                Ver reporte
+              </button>
+            </article>
           ))}
         </div>
       </section>

@@ -20,7 +20,6 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let active = true;
     if (!leerSesion()) {
-      setLoading(false);
       return;
     }
     obtenerPerfil()

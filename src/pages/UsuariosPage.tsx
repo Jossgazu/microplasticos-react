@@ -17,20 +17,22 @@ export default function UsuariosPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const load = async () => {
-    setLoading(true);
-    try {
-      setUsers(await listarUsuarios());
-      setError("");
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "No se pudieron cargar los usuarios.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void load();
+    let active = true;
+    listarUsuarios()
+      .then((rows) => {
+        if (active) {
+          setUsers(rows);
+          setError("");
+        }
+      })
+      .catch((reason) => {
+        if (active) setError(reason instanceof ApiError ? reason.message : "No se pudieron cargar los usuarios.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, []);
 
   const filtered = users.filter((user) => {

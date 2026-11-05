@@ -11,13 +11,13 @@ const STEPS = [
   },
   {
     n: "03",
-    title: "Procesamiento",
-    body: "El servicio de inferencia procesa la imagen y calcula los recortes asociados a cada detección.",
+    title: "Inferencia con YOLO11",
+    body: "El detector dibuja cajas para fibras y fragmentos y calcula una puntuación de confianza para cada una.",
   },
   {
     n: "04",
-    title: "Detección con YOLO11",
-    body: "El modelo detecta fibras y fragmentos mediante cajas delimitadoras y devuelve su puntuación de confianza.",
+    title: "Revisión y exportación",
+    body: "El reporte permite comparar resultados, inspeccionar imágenes y exportar registros a CSV.",
   },
 ];
 
@@ -62,6 +62,18 @@ export default function Pipeline() {
           ))}
         </ol>
         <div aria-hidden="true" className="border-t border-[var(--line)]" />
+
+        <div className="mt-16 grid gap-6 md:grid-cols-2">
+          <figure className="border border-[var(--line-strong)] p-3">
+            <img src="/images/micrografia-le-c4.webp" alt="Micrografía real de la muestra LE C4 del proyecto" loading="lazy" className="aspect-[5/3] w-full object-cover" />
+            <figcaption className="mt-3 flex justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Micrografía original</span><span>LE C4</span></figcaption>
+          </figure>
+          <figure className="border border-[var(--line-strong)] p-3">
+            <img src="/images/micrografia-lb-c6.webp" alt="Micrografía real de la muestra LB C6 del proyecto" loading="lazy" className="aspect-[5/3] w-full object-cover" />
+            <figcaption className="mt-3 flex justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Micrografía original</span><span>LB C6</span></figcaption>
+          </figure>
+        </div>
+        <p className="mt-3 text-xs text-[var(--ink-soft)]">Imágenes reales del repositorio de la investigación; no representan una predicción del modelo ni una clasificación confirmada de polímero.</p>
       </div>
     </section>
   );
