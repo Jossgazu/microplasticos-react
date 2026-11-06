@@ -180,9 +180,6 @@ export default function LoginPage({ initialMode, onSuccess, onBack }: Props) {
               </div>
             )}
 
-            <p className="mt-5 text-center font-mono-sci text-[10px] uppercase tracking-[0.18em] text-[var(--ink-soft)]/80">
-              Sesión protegida con JWT
-            </p>
           </form>
         </div>
       </div>

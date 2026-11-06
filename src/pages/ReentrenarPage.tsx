@@ -129,7 +129,27 @@ export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?
       setWeights(null);
       setWeightsVersion("");
       if (weightsInput.current) weightsInput.current.value = "";
-      setNotice(`Modelo ${imported.version} almacenado. Revisa y activa la nueva versión cuando corresponda.`);
+      try {
+        // Solo se convierte en estándar después de que el backend compruebe
+        // realmente el checkpoint, su tarea YOLO y sus clases.
+        const activated = await activarEntrenamiento(imported.id_entrenamiento);
+        setTrainings((current) => current.map((item) =>
+          item.id_entrenamiento === activated.id_entrenamiento
+            ? activated
+            : { ...item, activo: false }
+        ));
+        setNotice(`Modelo YOLO ${activated.version} importado y activado como nueva versión estándar.`);
+        try {
+          setModel(await obtenerModeloActual());
+        } catch {
+          setNotice(`Modelo YOLO ${activated.version} activado. Recarga la página para actualizar el panel de versión activa.`);
+        }
+      } catch (activationError) {
+        const detalle = activationError instanceof ApiError
+          ? activationError.message
+          : "No se pudo validar el checkpoint.";
+        setError(`La versión ${imported.version} quedó guardada, pero NO está activa: ${detalle} Puedes revisarla y activarla después.`);
+      }
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo cargar el modelo.");
     } finally {
@@ -142,7 +162,7 @@ export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?
 
   return (
     <div>
-      <PageHeader eyebrow="Administración" title="Modelos y" accent="reentrenamiento" description="Importa pesos YOLO .pt, activa versiones verificadas o entrena con un dataset registrado." />
+      <PageHeader eyebrow="Administración" title="Modelos y" accent="reentrenamiento" description="Importa modelos YOLO de detección (detect) o segmentación (segment), consulta las versiones guardadas y activa la que utilizarás para nuevos análisis." />
 
       <div className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] md:grid-cols-2">
         <div className="bg-[var(--paper)] p-6 md:p-8">
@@ -166,7 +186,7 @@ export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?
 
       <section className="mt-8 border border-[var(--line-strong)] p-6 md:p-8">
         <h2 className="font-display text-2xl">Importar nueva versión del modelo</h2>
-        <p className="mt-2 text-sm text-[var(--ink-soft)]">Carga un checkpoint de detección YOLO con las clases fibra y fragmento. Se almacena sin sustituir el modelo activo.</p>
+        <p className="mt-2 text-sm text-[var(--ink-soft)]">Admite checkpoints YOLO detect o segment con clases fibra y fragmento (opcionalmente, fibra azul). Si el backend verifica que son compatibles, el nuevo modelo pasa a ser la versión activa; el anterior se conserva en el historial.</p>
         <div
           role="button"
           tabIndex={0}
@@ -178,7 +198,7 @@ export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?
           onDrop={(event) => { event.preventDefault(); setDragging(false); seleccionarPesos(event.dataTransfer.files); }}
           className={`mt-5 cursor-pointer border-2 border-dashed px-5 py-10 text-center transition-colors ${dragging ? "border-[var(--petrol)] bg-[var(--paper-soft)]" : "border-[var(--line)] hover:bg-[var(--paper-soft)]"}`}>
           <p className="font-display text-xl">{weights ? weights.name : "Arrastra best.pt o selecciónalo aquí"}</p>
-          <p className="mt-2 text-xs text-[var(--ink-soft)]">{weights ? (weights.size / 1024 / 1024).toFixed(1) + " MB · listo para importar" : "Checkpoint .pt · hasta 150 MB"}</p>
+          <p className="mt-2 text-xs text-[var(--ink-soft)]">{weights ? (weights.size / 1024 / 1024).toFixed(1) + " MB · listo para validar e importar" : "Checkpoint YOLO detect o segment (.pt) · hasta 150 MB"}</p>
           <input type="file" className="sr-only" ref={weightsInput} accept=".pt" onChange={(event) => seleccionarPesos(event.target.files)} tabIndex={-1} />
         </div>
         <div className="mt-4 grid items-end gap-4 sm:grid-cols-[1fr_auto]">
@@ -186,10 +206,10 @@ export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?
             <input value={weightsVersion} onChange={(event) => setWeightsVersion(event.target.value)} maxLength={30} placeholder="yolo11-mp-v2" className={inputCls} />
           </Field>
           <button type="button" onClick={() => void uploadWeights()} disabled={importing || !weights || !weightsVersion.trim()} className={btnPrimary}>
-            {importing ? "Importando…" : "Guardar modelo .pt"}
+            {importing ? "Validando e importando…" : "Importar y activar .pt"}
           </button>
         </div>
-        <p className="mt-3 text-xs text-[var(--ink-soft)]">Por seguridad, importa únicamente pesos de confianza: los checkpoints PyTorch pueden ejecutar código al cargarse. La validación del detector se realiza antes de activarlo.</p>
+        <p className="mt-3 text-xs text-[var(--ink-soft)]">Importa solo archivos .pt de fuentes confiables: los checkpoints PyTorch pueden ejecutar código al abrirse. La activación se realiza después de comprobar su tipo de tarea y clases en el backend. Si la validación falla, se conserva la versión importada pero no sustituye al modelo anterior.</p>
       </section>
 
       <div className="mt-8 border border-[var(--line-strong)] p-6">
@@ -204,7 +224,7 @@ export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?
         {selected?.origen !== "IMPORTADO" && <div className="mt-4 h-2 w-full border border-[var(--line-strong)]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progreso del reentrenamiento"><div className="h-full bg-[var(--petrol)] transition-[width]" style={{ width: `${pct}%` }} /></div>}
         {selected && <p className="mt-3 font-mono-sci text-[11px] text-[var(--ink-soft)]">{selected.origen === "IMPORTADO" ? "Archivo importado" : `Época ${selected.epoca_actual} de ${selected.epocas_totales}`} · {formatDate(selected.fecha_inicio, true)}</p>}
         {selected?.estado === "ERROR" && <p role="alert" className="mt-4 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{selected.error || "El entrenamiento falló."}</p>}
-        {selected?.estado === "COMPLETADO" && !selected.activo && <p role="status" className="mt-4 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">Pesos disponibles para validación y activación.</p>}
+        {selected?.estado === "COMPLETADO" && !selected.activo && <p role="status" className="mt-4 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">Modelo guardado, todavía inactivo. Puedes activarlo para que se utilice en los próximos análisis.</p>}
       </div>
 
       {trainings.length > 0 && <label className="mt-6 block max-w-md"><span className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Historial de modelos</span><select value={selectedId || ""} onChange={(event) => setSelectedId(Number(event.target.value))} className={`${inputCls} mt-2 cursor-pointer`}>{trainings.map((training) => <option key={training.id_entrenamiento} value={training.id_entrenamiento}>{training.version} · {training.origen === "IMPORTADO" ? "Importado" : training.estado}{training.activo ? " · ACTIVO" : ""}</option>)}</select></label>}

@@ -5,7 +5,7 @@ import { ApiError, descargarResultadosCsv, listarAnalisis, type Analisis } from 
 import { formatDate, STATUS_LABELS } from "../lib/format";
 
 const PAGE_SIZE = 6;
-const ESTADOS = ["todos", "COMPLETADO", "EN_PROCESO", "ERROR"];
+const ESTADOS = ["todos", "EN_COLA", "EN_PROCESO", "COMPLETADO", "ERROR"];
 
 type Filters = { desde: string; hasta: string; estado: string };
 type Props = {
@@ -24,12 +24,16 @@ export default function HistorialPage({ onOpenAnalysis }: Props) {
   const [page, setPage] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   useEffect(() => {
     let active = true;
     listarAnalisis({ fecha_desde: applied.desde, fecha_hasta: applied.hasta, estado: applied.estado })
       .then((rows) => {
-        if (active) setAnalyses(rows);
+        if (active) {
+          setAnalyses(rows);
+          setError("");
+        }
       })
       .catch((reason) => {
         if (active) setError(reason instanceof ApiError ? reason.message : "No se pudo consultar el historial.");
@@ -40,7 +44,29 @@ export default function HistorialPage({ onOpenAnalysis }: Props) {
     return () => {
       active = false;
     };
-  }, [applied]);
+  }, [applied, refreshKey]);
+
+  const hasPending = analyses.some((item) => item.estado === "EN_COLA" || item.estado === "EN_PROCESO");
+  useEffect(() => {
+    if (!hasPending || loading) return;
+    let active = true;
+    const interval = window.setInterval(() => {
+      void listarAnalisis({ fecha_desde: applied.desde, fecha_hasta: applied.hasta, estado: applied.estado })
+        .then((rows) => {
+          if (active) {
+            setAnalyses(rows);
+            setError("");
+          }
+        })
+        .catch((reason) => {
+          if (active) setError(reason instanceof ApiError ? reason.message : "No se pudo actualizar el historial.");
+        });
+    }, 6000);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [applied, hasPending, loading]);
 
   const totalPages = Math.max(1, Math.ceil(analyses.length / PAGE_SIZE));
   const rows = useMemo(() => analyses.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), [analyses, page]);
@@ -96,6 +122,15 @@ export default function HistorialPage({ onOpenAnalysis }: Props) {
 
       {error && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>}
       <div className="mt-8 border border-[var(--line-strong)]" aria-busy={loading}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--line)] px-5 py-3">
+          <p role="status" className="text-xs text-[var(--ink-soft)]">
+            {hasPending ? "Hay tareas pendientes. Los estados se actualizan cada 6 segundos." : "Estados recibidos del servidor."}
+          </p>
+          <button type="button" className={btnGhost} disabled={loading} onClick={() => {
+            setLoading(true);
+            setRefreshKey((current) => current + 1);
+          }}>Actualizar estados</button>
+        </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[680px] border-collapse text-left">
             <thead>
@@ -115,10 +150,12 @@ export default function HistorialPage({ onOpenAnalysis }: Props) {
                   <td className="px-5 py-4 font-mono-sci text-[12px] text-[var(--ink-soft)]">{formatDate(analysis.fecha_analisis)}</td>
                   <td className="px-5 py-4 font-mono-sci text-[13px] text-[var(--petrol)]">{analysis.muestra.codigo}</td>
                   <td className="px-5 py-4 font-mono-sci text-[12px]">1</td>
-                  <td className="px-5 py-4 font-mono-sci text-[12px]">{analysis.total_particulas}</td>
+                  <td className="px-5 py-4 font-mono-sci text-[12px]">{analysis.estado === "COMPLETADO" ? analysis.total_particulas : "—"}</td>
                   <td className="px-5 py-4"><StatusBadge status={STATUS_LABELS[analysis.estado] || analysis.estado} /></td>
                   <td className="px-5 py-4">
-                    <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)} className="link-sweep min-h-11 cursor-pointer font-mono-sci text-[11px] uppercase tracking-[0.14em] md:min-h-0">[Ver]</button>
+                    {analysis.estado === "COMPLETADO"
+                      ? <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)} className="link-sweep min-h-11 cursor-pointer font-mono-sci text-[11px] uppercase tracking-[0.14em] md:min-h-0">[Ver]</button>
+                      : <span className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{analysis.estado === "ERROR" ? "Error" : "Pendiente"}</span>}
                   </td>
                 </tr>
               ))}

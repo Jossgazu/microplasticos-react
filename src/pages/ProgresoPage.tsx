@@ -3,14 +3,32 @@ import { PageHeader, btnPrimary, btnGhost } from "../components/app-ui";
 import type { SampleData } from "../lib/workflow";
 import type { UploadedImage } from "./CargarImagenesPage";
 import type { AppView } from "../components/AppShell";
-import { ApiError, ejecutarAnalisis, type Analisis } from "../lib/api";
+import { ApiError, ejecutarAnalisis, seguirAnalisis, type Analisis } from "../lib/api";
 
-type ImgState = "cola" | "procesando" | "completada" | "error";
+type ImgState = "pendiente" | "enviando" | "cola" | "procesando" | "completada" | "error";
 type ImageResult = {
   state: ImgState;
   analysis?: Analisis;
   error?: string;
 };
+
+const MAX_UPLOADS = 3;
+
+function estadoDeAnalisis(analysis: Analisis): ImgState {
+  switch (analysis.estado) {
+    case "EN_COLA": return "cola";
+    case "EN_PROCESO": return "procesando";
+    case "COMPLETADO": return "completada";
+    case "ERROR": return "error";
+    default: return "error";
+  }
+}
+
+function mensajeDeFallo(reason: unknown): string {
+  return reason instanceof ApiError || reason instanceof Error
+    ? reason.message
+    : "Error desconocido durante el análisis.";
+}
 
 type Props = {
   sample: SampleData;
@@ -21,39 +39,108 @@ type Props = {
 };
 
 export default function ProgresoPage({ sample, images, channel, onComplete, onNavigate }: Props) {
-  const [results, setResults] = useState<ImageResult[]>(() => images.map(() => ({ state: "cola" })));
+  const [results, setResults] = useState<ImageResult[]>(() => images.map(() => ({ state: "pendiente" })));
   const [running, setRunning] = useState(true);
-  const started = useRef(false);
+  const controllerRef = useRef<AbortController | null>(null);
 
-  const processImage = async (index: number): Promise<void> => {
-    setResults((current) => current.map((result, i) => (i === index ? { state: "procesando" } : result)));
+  const updateResult = (index: number, next: ImageResult) => {
+    setResults((current) => current.map((result, i) => (i === index ? next : result)));
+  };
+
+  const updateFromServer = (index: number, analysis: Analisis) => {
+    const state = estadoDeAnalisis(analysis);
+    updateResult(index, {
+      state,
+      analysis,
+      error: state === "error"
+        ? `El análisis #${analysis.id_analisis} terminó con un error en el servidor.`
+        : undefined,
+    });
+  };
+
+  const monitorImage = async (index: number, analysis: Analisis, signal: AbortSignal): Promise<void> => {
+    try {
+      await seguirAnalisis(analysis.id_analisis, {
+        signal,
+        onUpdate: (actual) => {
+          if (!signal.aborted) updateFromServer(index, actual);
+        },
+      });
+    } catch (reason) {
+      if (!signal.aborted) setResults((current) => current.map((result, i) => (
+        i === index ? { ...result, state: "error", error: mensajeDeFallo(reason) } : result
+      )));
+    }
+  };
+
+  const submitImage = async (index: number, signal: AbortSignal): Promise<Analisis | null> => {
+    updateResult(index, { state: "enviando" });
     try {
       if (!sample.id_muestra) throw new Error("La muestra no tiene un identificador válido.");
-      const analysis = await ejecutarAnalisis(sample.id_muestra, images[index].file, channel);
-      setResults((current) => current.map((result, i) => (i === index ? { state: "completada", analysis } : result)));
+      const analysis = await ejecutarAnalisis(sample.id_muestra, images[index].file, channel, signal);
+      if (signal.aborted) return null;
+      if (!Number.isSafeInteger(analysis.id_analisis) || analysis.id_analisis <= 0) {
+        throw new Error("El servidor no devolvió un identificador válido del análisis.");
+      }
+      updateFromServer(index, analysis);
+      return analysis;
     } catch (reason) {
-      const error = reason instanceof ApiError || reason instanceof Error ? reason.message : "Error desconocido durante la inferencia.";
-      setResults((current) => current.map((result, i) => (i === index ? { state: "error", error } : result)));
+      if (!signal.aborted) updateResult(index, { state: "error", error: mensajeDeFallo(reason) });
+      return null;
     }
   };
 
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
+    const controller = new AbortController();
+    controllerRef.current = controller;
     const run = async () => {
-      for (let index = 0; index < images.length; index += 1) await processImage(index);
-      setRunning(false);
+      // Hasta tres cargas a la vez; el sondeo continúa mientras se envían las restantes.
+      const monitors: Promise<void>[] = [];
+      let nextIndex = 0;
+      const workers = Array.from({ length: Math.min(MAX_UPLOADS, images.length) }, async () => {
+        while (!controller.signal.aborted && nextIndex < images.length) {
+          const index = nextIndex++;
+          const analysis = await submitImage(index, controller.signal);
+          if (analysis && (analysis.estado === "EN_COLA" || analysis.estado === "EN_PROCESO")) {
+            monitors.push(monitorImage(index, analysis, controller.signal));
+          }
+        }
+      });
+      await Promise.all(workers);
+      await Promise.all(monitors);
+      if (!controller.signal.aborted) setRunning(false);
     };
-    void run();
-    // El lote se inicia una sola vez; las imágenes y la muestra quedan fijadas al entrar.
+
+    // StrictMode monta/limpia el efecto dos veces en desarrollo. El timer evita subir dos veces.
+    const timer = window.setTimeout(() => void run(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      if (controllerRef.current === controller) controllerRef.current = null;
+    };
+    // La muestra y los archivos quedan fijados cuando se entra en Progreso.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const retry = async (index: number) => {
     if (running) return;
+    const signal = controllerRef.current?.signal;
+    if (!signal || signal.aborted) return;
     setRunning(true);
-    await processImage(index);
-    setRunning(false);
+    try {
+      const previous = results[index].analysis;
+      if (previous && (previous.estado === "EN_COLA" || previous.estado === "EN_PROCESO")) {
+        updateFromServer(index, previous);
+        await monitorImage(index, previous, signal);
+      } else {
+        const analysis = await submitImage(index, signal);
+        if (analysis && (analysis.estado === "EN_COLA" || analysis.estado === "EN_PROCESO")) {
+          await monitorImage(index, analysis, signal);
+        }
+      }
+    } finally {
+      if (!signal.aborted) setRunning(false);
+    }
   };
 
   const total = images.length;
@@ -91,7 +178,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         </div>
         {running && (
           <p role="status" className="mt-4 text-sm text-[var(--ink-soft)]">
-            El modelo está procesando la imagen actual. El porcentaje avanza al recibir cada resultado real.
+            Las imágenes se envían en grupos de hasta {MAX_UPLOADS}. Las tareas en cola se consultan automáticamente y el porcentaje avanza cuando terminan.
           </p>
         )}
       </div>
@@ -115,7 +202,13 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
                     <span className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ochre)]">Procesando con YOLO…</span>
                   )}
                   {result.state === "cola" && (
-                    <span className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">En cola</span>
+                    <span className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">En cola en el servidor</span>
+                  )}
+                  {result.state === "pendiente" && (
+                    <span className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Pendiente de envío</span>
+                  )}
+                  {result.state === "enviando" && (
+                    <span className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ochre)]">Enviando imagen…</span>
                   )}
                   {result.state === "error" && (
                     <span className="flex max-w-xl flex-wrap items-center gap-3">
@@ -126,7 +219,9 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
                         disabled={running}
                         className="min-h-11 cursor-pointer border border-[var(--line-strong)] px-4 py-1.5 font-mono-sci text-[10px] uppercase tracking-[0.14em] transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] disabled:opacity-40 md:min-h-0"
                       >
-                        Reintentar
+                        {result.analysis && (result.analysis.estado === "EN_COLA" || result.analysis.estado === "EN_PROCESO")
+                          ? "Reanudar consulta"
+                          : "Reintentar"}
                       </button>
                     </span>
                   )}

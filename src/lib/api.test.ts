@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { guardarSesion, iniciarSesion, leerSesion, limpiarSesion, obtenerPerfil, type Usuario } from "./api";
+import { ejecutarAnalisis, guardarSesion, iniciarSesion, leerSesion, limpiarSesion, obtenerPerfil, seguirAnalisis, type Analisis, type Usuario } from "./api";
 
 const user: Usuario = {
   id_usuario: 1,
@@ -33,6 +33,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   limpiarSesion();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -78,5 +79,54 @@ describe("cliente API", () => {
     expect(refreshCalls).toBe(1);
     expect(leerSesion()?.access).toBe("nuevo");
     expect(leerSesion()?.refresh).toBe("refresh-2");
+  });
+
+  it("acepta la respuesta HTTP 202 con identificador de tarea pendiente", async () => {
+    const pending = { id_analisis: 23, id_tarea: "tarea-23", estado: "EN_COLA" } as Analisis;
+    const fetchMock = vi.fn().mockResolvedValue(envelope(pending, 202));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const analysis = await ejecutarAnalisis(7, new File(["contenido"], "prueba.png", { type: "image/png" }), "BLANCO");
+
+    expect(analysis.id_analisis).toBe(23);
+    expect(analysis.estado).toBe("EN_COLA");
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/v1/analisis/"),
+      expect.objectContaining({ method: "POST", body: expect.any(FormData) }),
+    );
+  });
+
+  it("sigue la tarea en cola hasta que el servidor confirma COMPLETADO", async () => {
+    vi.useFakeTimers();
+    const pending = { id_analisis: 23, estado: "EN_COLA" } as Analisis;
+    const processing = { ...pending, estado: "EN_PROCESO" } as Analisis;
+    const completed = { ...pending, estado: "COMPLETADO", total_particulas: 4 } as Analisis;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(envelope(pending))
+      .mockResolvedValueOnce(envelope(processing))
+      .mockResolvedValueOnce(envelope(completed));
+    vi.stubGlobal("fetch", fetchMock);
+    const onUpdate = vi.fn();
+
+    const watching = seguirAnalisis(23, { intervaloMs: 100, maxConsultas: 4, onUpdate });
+    await vi.advanceTimersByTimeAsync(300);
+
+    await expect(watching).resolves.toEqual(completed);
+    expect(onUpdate).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("detiene el sondeo al cancelar sin consultar de nuevo", async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const watching = seguirAnalisis(23, { intervaloMs: 100, signal: controller.signal });
+    controller.abort();
+
+    await expect(watching).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

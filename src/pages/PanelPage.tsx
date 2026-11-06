@@ -97,12 +97,14 @@ export default function PanelPage({ onNavigate, onOpenAnalysis }: Props) {
                 </div>
                 <p className="text-xs text-[var(--ink-soft)]">Muestra {analysis.muestra.codigo} · {analysis.muestra.punto_monitoreo}</p>
                 <p className="font-mono-sci text-[11px] text-[var(--ink-soft)]">
-                  {formatDate(analysis.fecha_analisis, true)} · {analysis.total_particulas} {analysis.total_particulas === 1 ? "detección" : "detecciones"}
+                  {formatDate(analysis.fecha_analisis, true)} · {analysis.estado === "COMPLETADO"
+                    ? `${analysis.total_particulas} ${analysis.total_particulas === 1 ? "detección" : "detecciones"}`
+                    : "Sin resultado final"}
                 </p>
               </div>
-              <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)}
-                className="min-h-10 shrink-0 self-start border border-[var(--line-strong)] px-4 py-2 text-xs font-medium transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] sm:self-center">
-                Ver reporte
+              <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)} disabled={analysis.estado !== "COMPLETADO"}
+                className="min-h-10 shrink-0 self-start border border-[var(--line-strong)] px-4 py-2 text-xs font-medium transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] disabled:cursor-not-allowed disabled:opacity-40 sm:self-center">
+                {analysis.estado === "COMPLETADO" ? "Ver reporte" : STATUS_LABELS[analysis.estado] || "Pendiente"}
               </button>
             </article>
           ))}

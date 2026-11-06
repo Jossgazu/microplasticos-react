@@ -251,6 +251,7 @@ async function fetchApi(path: string, options: RequestOptions = {}, retry = true
   try {
     response = await fetch(buildUrl(path), { ...init, headers });
   } catch {
+    if (init.signal?.aborted) throw new DOMException("Solicitud cancelada.", "AbortError");
     throw new ApiError("No se pudo conectar con el backend. Comprueba que esté activo.");
   }
 
@@ -334,20 +335,60 @@ export function listarAnalisis(filters: { estado?: string; fecha_desde?: string;
   return listarTodo<Analisis>(`/analisis/${query ? `?${query}` : ""}`);
 }
 
-export function obtenerAnalisis(id: number): Promise<Analisis> {
-  return apiRequest<Analisis>(`/analisis/${id}/`);
+export function obtenerAnalisis(id: number, signal?: AbortSignal): Promise<Analisis> {
+  return apiRequest<Analisis>(`/analisis/${id}/`, { signal });
 }
 
 export function obtenerReporte(id: number): Promise<Reporte> {
   return apiRequest<Reporte>(`/analisis/${id}/reporte/`);
 }
 
-export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: string): Promise<Analisis> {
+export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: string, signal?: AbortSignal): Promise<Analisis> {
   const body = new FormData();
   body.append("muestra_id", String(muestraId));
   body.append("canal_led", canalLed);
   body.append("imagen", imagen, imagen.name);
-  return apiRequest<Analisis>("/analisis/", { method: "POST", body });
+  // El backend puede responder 201 (inferencia inmediata) o 202 (tarea en cola).
+  return apiRequest<Analisis>("/analisis/", { method: "POST", body, signal });
+}
+
+function pausaCancelable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException("Consulta cancelada.", "AbortError"));
+  return new Promise((resolve, reject) => {
+    const cancel = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Consulta cancelada.", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", cancel, { once: true });
+  });
+}
+
+export async function seguirAnalisis(
+  id: number,
+  options: {
+    signal?: AbortSignal;
+    onUpdate?: (analisis: Analisis) => void;
+    intervaloMs?: number;
+    maxConsultas?: number;
+  } = {},
+): Promise<Analisis> {
+  const { signal, onUpdate, intervaloMs = 4000, maxConsultas = 450 } = options;
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El servidor no devolvió un ID de análisis válido.");
+
+  for (let intento = 0; intento < maxConsultas; intento += 1) {
+    await pausaCancelable(intervaloMs, signal);
+    const analisis = await obtenerAnalisis(id, signal);
+    onUpdate?.(analisis);
+    if (analisis.estado === "COMPLETADO" || analisis.estado === "ERROR") return analisis;
+    if (analisis.estado !== "EN_COLA" && analisis.estado !== "EN_PROCESO") {
+      throw new ApiError(`Estado de análisis desconocido: ${String(analisis.estado)}.`);
+    }
+  }
+  throw new ApiError("La consulta del análisis tardó demasiado. Puedes reanudarla sin subir de nuevo la imagen.");
 }
 
 export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[] }): Promise<void> {

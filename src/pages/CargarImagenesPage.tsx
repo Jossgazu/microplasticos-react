@@ -202,7 +202,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
         <button type="button" onClick={startAnalysis} className={btnPrimary}>Iniciar análisis real</button>
       </div>
       <p className="mt-4 text-right text-xs italic text-[var(--ink-soft)]/80">
-        Las imágenes se procesan secuencialmente. Mantén esta pantalla abierta hasta que termine el lote.
+        El lote enviará hasta tres imágenes simultáneamente y consultará el estado de cada análisis hasta finalizar.
       </p>
     </div>
   );
