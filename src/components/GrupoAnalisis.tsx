@@ -17,8 +17,13 @@ function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
   const [falloAnotada, setFalloAnotada] = useState(false);
   const [falloOriginal, setFalloOriginal] = useState(false);
   const [modo, setModo] = useState<"anotada" | "original">("anotada");
-  const anotada = modo === "anotada" && imagen.ruta_imagen_segmentada && !falloAnotada;
+  // La original y el resultado de YOLO deben ser archivos distintos.
+  // Si el backend devuelve la misma URL en ambas propiedades, no la anuncies
+  // como una vista con detecciones: el navegador volvería a pedir la original.
+  const tieneAnotada = Boolean(imagen.ruta_imagen_segmentada && imagen.ruta_imagen_segmentada !== imagen.ruta_imagen_original);
+  const anotada = modo === "anotada" && tieneAnotada && !falloAnotada;
   const url = anotada ? imagen.ruta_imagen_segmentada : imagen.ruta_imagen_original;
+  const faltaAnotada = imagen.estado === "COMPLETADO" && (!tieneAnotada || falloAnotada);
 
   return (
     <div className="min-w-0 border border-[var(--line)] bg-[var(--paper)]">
@@ -37,7 +42,7 @@ function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
             aria-pressed={modo === "original"} className={`min-w-0 flex-1 border px-1 py-2 text-[10px] ${modo === "original" ? "border-[var(--petrol)] text-[var(--petrol)]" : "border-[var(--line)]"} disabled:opacity-40`}>
             Original
           </button>
-          <button type="button" onClick={() => setModo("anotada")} disabled={!imagen.ruta_imagen_segmentada || falloAnotada}
+          <button type="button" onClick={() => setModo("anotada")} disabled={!tieneAnotada || falloAnotada}
             aria-pressed={modo === "anotada"} className={`min-w-0 flex-1 border px-1 py-2 text-[10px] ${modo === "anotada" ? "border-[var(--petrol)] text-[var(--petrol)]" : "border-[var(--line)]"} disabled:opacity-40`}>
             Con detecciones
           </button>
@@ -51,9 +56,16 @@ function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
         <p className="text-[11px] text-[var(--ink-soft)]">
           {anotada ? "Vista con detecciones" : modo === "original" ? "Vista original" : imagen.estado === "COMPLETADO" ? "Se muestra la original; anotación no disponible" : "Imagen original"}
         </p>
+        {faltaAnotada && <p role="alert" className="text-[11px] text-[var(--coral)]">
+          {falloAnotada
+            ? "No se pudo cargar la imagen con detecciones. Se muestra la original."
+            : imagen.ruta_imagen_segmentada === imagen.ruta_imagen_original
+              ? "La API devolvió la misma ruta para ambas imágenes; no hay una anotación independiente."
+              : "El análisis está completado, pero la API no devolvió la imagen con detecciones."}
+        </p>}
         <div className="flex flex-wrap gap-3 text-[11px]">
           {imagen.ruta_imagen_original && <a href={imagen.ruta_imagen_original} target="_blank" rel="noreferrer" className="text-[var(--petrol)] underline underline-offset-2">Original</a>}
-          {imagen.ruta_imagen_segmentada && <a href={imagen.ruta_imagen_segmentada} target="_blank" rel="noreferrer" className="text-[var(--petrol)] underline underline-offset-2">Anotada</a>}
+          {tieneAnotada && <a href={imagen.ruta_imagen_segmentada!} target="_blank" rel="noreferrer" className="text-[var(--petrol)] underline underline-offset-2">Anotada</a>}
         </div>
       </div>
     </div>

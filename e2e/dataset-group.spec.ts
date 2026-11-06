@@ -119,6 +119,44 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   expect(requests.filter((value) => value.includes("/datasets-analisis/") && !value.includes("/7/" )).length).toBeLessThanOrEqual(3);
 });
 
+test("no presenta la original como una imagen anotada cuando la API repite la misma URL", async ({ page }) => {
+  await page.addInitScript((profile) => {
+    window.localStorage.setItem("microplasticos.auth.v1", JSON.stringify({
+      access: "mock-access", refresh: "mock-refresh", user: profile,
+    }));
+  }, usuario);
+
+  const soloUna = {
+    ...dataset,
+    total_imagenes: 1,
+    total_analisis: 1,
+    total_particulas: 1,
+    estados: { EN_COLA: 0, EN_PROCESO: 0, COMPLETADO: 1, ERROR: 0 },
+  };
+  const imagenSinAnotacion = {
+    ...imagenes[0],
+    ruta_imagen_segmentada: imagenes[0].ruta_imagen_original,
+  };
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const results = path.endsWith("/auth/perfil/")
+      ? usuario
+      : path.endsWith("/datasets-analisis/7/")
+        ? { ...soloUna, analisis: [imagenSinAnotacion] }
+        : [soloUna];
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      success: true, status: 200, results, count: 1, next: null, previous: null,
+    }) });
+  });
+
+  await page.goto("/panel");
+  await page.getByRole("button", { name: "Ver 1 imágenes" }).click();
+  await expect(page.getByRole("button", { name: "Con detecciones" })).toBeDisabled();
+  await expect(page.getByText(/La API devolvió la misma ruta para ambas imágenes/)).toBeVisible();
+  await expect(page.getByRole("img", { name: "Resultado del análisis #1" }))
+    .toHaveAttribute("src", imagenes[0].ruta_imagen_original);
+});
+
 test("el administrador ve datasets de diferentes usuarios sin mezclarlos con los ZIP de entrenamiento", async ({ page }) => {
   const admin = {
     ...usuario,

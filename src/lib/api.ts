@@ -404,6 +404,43 @@ export function obtenerDatasetAnalisis(id: number, admin = false): Promise<Datas
   return apiRequest<DatasetAnalisisDetalle>(`${base}${id}/`);
 }
 
+/** Sólo administradores: modifica la muestra que agrupa las imágenes del dataset. */
+export type ActualizarDatasetAnalisisInput = Partial<Pick<
+  MuestraInput,
+  "codigo" | "punto_monitoreo" | "fecha_colecta" | "latitud" | "longitud" | "observaciones"
+>>;
+
+function validarIdDatasetAnalisis(id: number): void {
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    throw new ApiError("El identificador del dataset no es válido.");
+  }
+}
+
+export function actualizarDatasetAnalisisAdmin(
+  id: number,
+  cambios: ActualizarDatasetAnalisisInput,
+): Promise<DatasetAnalisisDetalle> {
+  validarIdDatasetAnalisis(id);
+  return apiRequest<DatasetAnalisisDetalle>(`/admin/datasets-analisis/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify(cambios),
+  });
+}
+
+export type EliminacionDatasetAnalisisResultado = {
+  id_muestra: number;
+  eliminado: boolean;
+  analisis_eliminados: number;
+  particulas_eliminadas: number;
+  archivos_programados: number;
+};
+
+/** La operación administra también los análisis asociados; el servidor devuelve sus totales. */
+export function eliminarDatasetAnalisisAdmin(id: number): Promise<EliminacionDatasetAnalisisResultado> {
+  validarIdDatasetAnalisis(id);
+  return apiRequest<EliminacionDatasetAnalisisResultado>(`/admin/datasets-analisis/${id}/`, { method: "DELETE" });
+}
+
 export function crearMuestra(input: MuestraInput): Promise<Muestra> {
   return apiRequest<Muestra>("/muestras/", { method: "POST", body: JSON.stringify(input) });
 }
