@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PageHeader, Field, inputCls, btnPrimary } from "../components/app-ui";
-import { ApiError, crearDataset, listarDatasets, type DatasetVersion } from "../lib/api";
+import { ApiError, crearDataset, descargarArchivoAdministrativoSeguro, listarDatasets, type DatasetVersion } from "../lib/api";
 import { formatDate } from "../lib/format";
 
 export default function DatasetPage({ onTrain }: { onTrain: (id: number) => void }) {
@@ -11,6 +11,7 @@ export default function DatasetPage({ onTrain }: { onTrain: (id: number) => void
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [descargando, setDescargando] = useState(false);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
   const [description, setDescription] = useState("");
@@ -79,6 +80,22 @@ export default function DatasetPage({ onTrain }: { onTrain: (id: number) => void
 
   const selected = versions.find((dataset) => dataset.id_dataset === selectedId);
 
+  const descargarZip = async (dataset: DatasetVersion) => {
+    if (!dataset.archivo_url || descargando) return;
+    setDescargando(true);
+    setError("");
+    try {
+      await descargarArchivoAdministrativoSeguro(
+        dataset.archivo_url,
+        `dataset-${dataset.id_dataset}-${dataset.version}.zip`,
+      );
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el ZIP privado.");
+    } finally {
+      setDescargando(false);
+    }
+  };
+
   return (
     <div>
       <PageHeader eyebrow="Administración" title="Gestión de" accent="datasets" description="Registra versiones YOLO y selecciónalas como fuente para un reentrenamiento." />
@@ -112,7 +129,7 @@ export default function DatasetPage({ onTrain }: { onTrain: (id: number) => void
                   <div className="flex flex-wrap gap-3 text-xs">
                     <button type="button" onClick={() => setSelectedId(dataset.id_dataset)} className="text-[var(--petrol)] underline underline-offset-4">Detalles</button>
                     <button type="button" onClick={() => onTrain(dataset.id_dataset)} disabled={!dataset.archivo_url} className="text-[var(--petrol)] underline underline-offset-4 disabled:opacity-40">Reentrenar</button>
-                    {dataset.archivo_url && <a href={dataset.archivo_url} download className="underline underline-offset-4">ZIP</a>}
+                    {dataset.archivo_url && <button type="button" onClick={() => void descargarZip(dataset)} disabled={descargando} className="underline underline-offset-4 disabled:opacity-40">Descargar ZIP privado</button>}
                   </div>
                 </td>
               </tr>

@@ -1,5 +1,5 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { ejecutarAnalisis, guardarSesion, iniciarSesion, leerSesion, limpiarSesion, obtenerPerfil, seguirAnalisis, type Analisis, type Usuario } from "./api";
+import { descargarImagenProtegida, ejecutarAnalisis, guardarSesion, iniciarSesion, leerSesion, limpiarSesion, obtenerPerfil, restaurarSesion, seguirAnalisis, type Analisis, type Usuario } from "./api";
 
 const user: Usuario = {
   id_usuario: 1,
@@ -20,8 +20,9 @@ function envelope(results: unknown, status = 200) {
   });
 }
 
+const storage = new Map<string, string>();
 beforeEach(() => {
-  const storage = new Map<string, string>();
+  storage.clear();
   vi.stubGlobal("window", {
     localStorage: {
       getItem: (key: string) => storage.get(key) || null,
@@ -40,30 +41,41 @@ afterEach(() => {
 });
 
 describe("cliente API", () => {
-  it("desenvuelve la autenticación y persiste la sesión", async () => {
-    const session = { access: "acceso", refresh: "refresco", user };
-    const fetchMock = vi.fn().mockResolvedValue(envelope(session));
+  it("desenvuelve autenticación con CSRF y mantiene tokens únicamente en Zustand RAM", async () => {
+    const session = { access: "acceso", user };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes("/auth/csrf/")) return envelope({ csrfToken: "csrf-valido" });
+      expect(init?.credentials).toBe("include");
+      return envelope(session);
+    });
     vi.stubGlobal("fetch", fetchMock);
 
     const result = await iniciarSesion(user.email, "ClaveSegura2026!");
     guardarSesion(result);
 
     expect(result.user.email).toBe(user.email);
-    expect(leerSesion()?.refresh).toBe("refresco");
+    expect(leerSesion()?.access).toBe("acceso");
+    expect(storage.size).toBe(0);
     expect(fetchMock).toHaveBeenCalledWith(
       expect.stringContaining("/api/v1/auth/token/"),
-      expect.objectContaining({ method: "POST" }),
+      expect.objectContaining({ method: "POST", credentials: "include", headers: expect.any(Headers) }),
     );
+    const [, init] = fetchMock.mock.calls.find(([url]) => String(url).includes("/auth/token/"))!;
+    expect(new Headers(init?.headers).get("X-CSRFToken")).toBe("csrf-valido");
   });
 
-  it("renueva una sola vez ante varias respuestas 401 simultáneas", async () => {
-    guardarSesion({ access: "vencido", refresh: "refresh-1", user });
+  it("renueva una sola vez usando cookie HttpOnly ante varias respuestas 401 simultáneas", async () => {
+    guardarSesion({ access: "vencido", user });
     let refreshCalls = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/auth/csrf/")) return envelope({ csrfToken: "csrf-123" });
       if (url.includes("/auth/token/refresh/")) {
         refreshCalls += 1;
-        return envelope({ access: "nuevo", refresh: "refresh-2" });
+        expect(init?.credentials).toBe("include");
+        expect(new Headers(init?.headers).get("X-CSRFToken")).toBe("csrf-123");
+        expect(init?.body).toBe("{}");
+        return envelope({ access: "nuevo", user });
       }
       const headers = new Headers(init?.headers);
       if (headers.get("Authorization") === "Bearer vencido") {
@@ -78,7 +90,32 @@ describe("cliente API", () => {
     expect(profiles[0].username).toBe("investigador");
     expect(refreshCalls).toBe(1);
     expect(leerSesion()?.access).toBe("nuevo");
-    expect(leerSesion()?.refresh).toBe("refresh-2");
+    expect(storage.size).toBe(0);
+  });
+
+  it("recupera sesión al recargar usando solo cookie de servidor", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.includes("/auth/csrf/")) return envelope({ csrfToken: "csrf-123" });
+      if (path.includes("/auth/token/refresh/")) return envelope({ access: "nuevo-acceso", user });
+      return new Response(null, { status: 404 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(leerSesion()).toBeNull();
+    const session = await restaurarSesion();
+    expect(session?.access).toBe("nuevo-acceso");
+    expect(leerSesion()?.user.id_usuario).toBe(1);
+    expect(storage.size).toBe(0);
+  });
+
+  it("rechaza imagen privada desde un host no autorizado sin exponer JWT", async () => {
+    guardarSesion({ access: "muy-secreto", user });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(descargarImagenProtegida("https://evil.example/api/v1/private-media/analisis/76/original/"))
+      .rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(storage.size).toBe(0);
   });
 
   it("acepta la respuesta HTTP 202 con identificador de tarea pendiente", async () => {

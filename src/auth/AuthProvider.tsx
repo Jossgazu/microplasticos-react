@@ -8,6 +8,7 @@ import {
   limpiarSesion,
   obtenerPerfil,
   registrar,
+  restaurarSesion,
   type Sesion,
   type Usuario,
 } from "../lib/api";
@@ -19,19 +20,22 @@ import { eliminarImagenesSeleccionadas } from "../lib/selectedFiles";
 
 export default function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Usuario | null>(() => leerSesion()?.user || null);
-  const [loading, setLoading] = useState(() => Boolean(leerSesion()));
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    if (!leerSesion()) {
-      return;
-    }
-    obtenerPerfil()
+    // El JWT de acceso no está persistido. Tras recargar, restaurar la sesión
+    // leyendo exclusivamente la cookie HttpOnly del backend.
+    restaurarSesion()
+      .then((restored) => {
+        if (!restored) return null;
+        return obtenerPerfil();
+      })
       .then((profile) => {
         if (!active) return;
-        setUser(profile);
+        setUser(profile || null);
         const session = leerSesion();
-        if (session) guardarSesion({ ...session, user: profile });
+        if (session && profile) guardarSesion({ ...session, user: profile });
       })
       .catch(() => {
         if (active) setUser(null);
@@ -80,16 +84,16 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
       },
       logout: async () => {
         const userId = leerSesion()?.user.id_usuario;
-        try {
-          await cerrarSesion();
-        } finally {
-          limpiarCacheDatasetsAnalisis();
-          limpiarFlujo();
-          limpiarProgresoLote();
-          if (userId) void eliminarImagenesSeleccionadas(userId);
-          limpiarSesion();
-          setUser(null);
-        }
+        // El refresh es HttpOnly: solo el servidor puede revocarlo.
+        // Si falla la petición no simular un logout definitivo, ya que la
+        // cookie podría permanecer vigente en el navegador.
+        await cerrarSesion();
+        limpiarCacheDatasetsAnalisis();
+        limpiarFlujo();
+        limpiarProgresoLote();
+        if (userId) void eliminarImagenesSeleccionadas(userId);
+        limpiarSesion();
+        setUser(null);
       },
     }),
     [loading, user],

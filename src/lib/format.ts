@@ -40,6 +40,11 @@ export function titleCase(value: string): string {
 
 export function nombreArchivoAnalisis(url: string | null, id: number): string {
   if (!url) return `Imagen del análisis #${id}`;
+  // La API privada ya no revela el nombre físico original, así que no mostrar
+  // como supuesto nombre de imagen el último segmento "original"/"anotada".
+  if (/\/private-media\/analisis\/[1-9]\d*\/(?:original|anotada)\/?(?:\?.*)?$/i.test(url)) {
+    return `Imagen del análisis #${id}`;
+  }
   try {
     const nombre = decodeURIComponent(url.split("?")[0].split("/").pop() || "");
     return nombre || `Imagen del análisis #${id}`;

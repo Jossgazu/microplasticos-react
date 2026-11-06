@@ -1,4 +1,11 @@
+import { getAuthSession, setAuthSession } from "../store/authSession";
+
 function normalizarApiUrl(value: string | undefined): string {
+  // En Netlify las solicitudes pasan por su proxy /api/ para que la cookie
+  // HttpOnly de refresh sea de primera parte, evitando bloqueos de terceros.
+  if (typeof window !== "undefined" && window.location?.hostname === "microplasticosveee.netlify.app") {
+    return "/api/v1";
+  }
   const configurada = value?.trim().replace(/\/+$/, "") || "";
   if (!configurada) return "/api/v1";
   const url = configurada.startsWith("/") || /^https?:\/\//i.test(configurada)
@@ -26,7 +33,6 @@ export type Usuario = {
 
 export type Sesion = {
   access: string;
-  refresh: string;
   user: Usuario;
 };
 
@@ -197,24 +203,19 @@ export class ApiError extends Error {
 }
 
 export function leerSesion(): Sesion | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return null;
-    const value = JSON.parse(raw) as Partial<Sesion>;
-    if (!value.access || !value.refresh || !value.user) return null;
-    return value as Sesion;
-  } catch {
-    return null;
-  }
+  return getAuthSession();
 }
 
 export function guardarSesion(session: Sesion): void {
-  window.localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+  // No guardar nunca JWT en almacenamiento persistente del navegador.
+  setAuthSession({ access: session.access, user: session.user });
+  if (typeof window !== "undefined") window.localStorage?.removeItem(STORAGE_KEY);
 }
 
 export function limpiarSesion(): void {
-  if (typeof window !== "undefined") window.localStorage.removeItem(STORAGE_KEY);
+  setAuthSession(null);
+  // Eliminar explícitamente sesiones inseguras creadas por versiones previas.
+  if (typeof window !== "undefined") window.localStorage?.removeItem(STORAGE_KEY);
 }
 
 function buildUrl(path: string): string {
@@ -258,28 +259,58 @@ async function leerPayload(response: Response): Promise<unknown> {
 }
 
 let refreshPromise: Promise<Sesion | null> | null = null;
+let csrfPromise: Promise<string> | null = null;
+
+async function obtenerTokenCsrf(): Promise<string> {
+  if (csrfPromise) return csrfPromise;
+  csrfPromise = (async () => {
+    const response = await fetch(buildUrl("/auth/csrf/"), {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    });
+    const payload = (await leerPayload(response)) as Envelope<{ csrfToken?: string }> | null;
+    const token = payload?.results?.csrfToken;
+    if (!response.ok || !token) throw new ApiError("No se pudo iniciar la sesión segura (CSRF).", response.status);
+    return token;
+  })().finally(() => {
+    csrfPromise = null;
+  });
+  return csrfPromise;
+}
 
 function renovarSesion(): Promise<Sesion | null> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     const current = leerSesion();
-    if (!current) return null;
     try {
+      const csrfToken = await obtenerTokenCsrf();
       const response = await fetch(buildUrl("/auth/token/refresh/"), {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ refresh: current.refresh }),
+        credentials: "include",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
+        body: "{}",
       });
-      const payload = (await leerPayload(response)) as Envelope<Omit<Sesion, "user"> | Partial<Sesion>> | null;
+      const payload = (await leerPayload(response)) as Envelope<Partial<Sesion>> | null;
       if (!response.ok || !payload?.results?.access) {
         limpiarSesion();
-        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+        if (current && typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
         return null;
+      }
+      let user = payload.results.user || current?.user;
+      if (!user) {
+        const profileResponse = await fetch(buildUrl("/auth/perfil/"), {
+          credentials: "include",
+          headers: { Authorization: `Bearer ${payload.results.access}` },
+          cache: "no-store",
+        });
+        const profile = (await leerPayload(profileResponse)) as Envelope<Usuario> | null;
+        if (!profileResponse.ok || !profile?.results) return null;
+        user = profile.results;
       }
       const next: Sesion = {
         access: payload.results.access,
-        refresh: payload.results.refresh || current.refresh,
-        user: "user" in payload.results && payload.results.user ? payload.results.user : current.user,
+        user,
       };
       guardarSesion(next);
       return next;
@@ -292,6 +323,12 @@ function renovarSesion(): Promise<Sesion | null> {
   return refreshPromise;
 }
 
+// Se usa en el montaje inicial. El token de acceso vive solo en RAM,
+// por lo tanto después de recargar se recupera mediante cookie HttpOnly.
+export function restaurarSesion(): Promise<Sesion | null> {
+  return renovarSesion();
+}
+
 async function fetchApi(path: string, options: RequestOptions = {}, retry = true): Promise<Response> {
   const { auth = true, headers: originalHeaders, ...init } = options;
   const headers = new Headers(originalHeaders);
@@ -300,10 +337,15 @@ async function fetchApi(path: string, options: RequestOptions = {}, retry = true
   }
   const session = leerSesion();
   if (auth && session) headers.set("Authorization", `Bearer ${session.access}`);
+  const unsafe = !["GET", "HEAD", "OPTIONS"].includes((init.method || "GET").toUpperCase());
+  const needsCsrf = unsafe && (
+    !auth || path.startsWith("/auth/token/refresh/") || path.startsWith("/auth/cerrar-sesion/")
+  );
+  if (needsCsrf) headers.set("X-CSRFToken", await obtenerTokenCsrf());
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path), { ...init, headers });
+    response = await fetch(buildUrl(path), { credentials: "include", ...init, headers });
   } catch {
     if (init.signal?.aborted) throw new DOMException("Solicitud cancelada.", "AbortError");
     throw new ApiError("No se pudo conectar con el backend. Comprueba que esté activo.");
@@ -364,12 +406,65 @@ export function obtenerPerfil(): Promise<Usuario> {
 }
 
 export async function cerrarSesion(): Promise<void> {
-  const session = leerSesion();
-  if (!session) return;
   await apiRequest("/auth/cerrar-sesion/", {
     method: "POST",
-    body: JSON.stringify({ refresh: session.refresh }),
+    auth: false,
+    body: "{}",
   });
+}
+
+/** Imágenes privadas: nunca enviar JWT a URLs no incluidas en el contrato API. */
+function rutaPrivadaSegura(url: string, patron: RegExp): string {
+  const origenActual = typeof window === "undefined" ? "http://localhost" : window.location?.origin || "http://localhost";
+  const absoluta = new URL(url, origenActual);
+  const hostBackend = new URL("https://microplasticos.duckdns.org").origin;
+  const origenBackendConfigurado = new URL(API_URL, origenActual).origin;
+  const origenPagina = typeof window === "undefined" ? null : window.location?.origin || null;
+  if (!patron.test(absoluta.pathname) || (
+    absoluta.origin !== hostBackend &&
+    absoluta.origin !== origenBackendConfigurado &&
+    absoluta.origin !== origenPagina
+  ) || absoluta.username || absoluta.password) {
+    throw new ApiError("URL ajena a la API privada; solicitud rechazada.", 400);
+  }
+  // Si Netlify proxifica /api, reescribimos las URL absolutas entregadas por
+  // Django para que la cookie de refresh siga en el mismo origen del navegador.
+  return origenPagina && API_URL.startsWith("/") &&
+    new URL(API_URL, origenPagina).origin === origenPagina
+    ? absoluta.pathname + absoluta.search
+    : absoluta.href;
+}
+
+export async function descargarImagenProtegida(url: string, signal?: AbortSignal): Promise<Blob> {
+  const recurso = rutaPrivadaSegura(
+    url,
+    /^\/api\/v1\/private-media\/analisis\/[1-9]\d*\/(?:original|anotada)\/$/,
+  );
+  const response = await fetchApi(recurso, { signal, headers: { Accept: "image/*" } });
+  if (!response.ok) throw new ApiError("No tienes acceso a la imagen o el archivo no existe.", response.status);
+  const tipo = response.headers.get("Content-Type") || "";
+  if (!tipo.toLowerCase().startsWith("image/")) throw new ApiError("El servidor no devolvió un archivo de imagen.", 502);
+  return response.blob();
+}
+
+export async function descargarArchivoAdministrativoSeguro(url: string, nombre: string): Promise<void> {
+  const recurso = rutaPrivadaSegura(
+    url,
+    /^\/api\/v1\/private-media\/(?:datasets\/[1-9]\d*\/archivo|entrenamientos\/[1-9]\d*\/modelo)\/$/,
+  );
+  const response = await fetchApi(recurso);
+  if (!response.ok) throw new ApiError("El archivo no existe o no tienes permisos.", response.status);
+  const temporal = URL.createObjectURL(await response.blob());
+  try {
+    const enlace = document.createElement("a");
+    enlace.href = temporal;
+    enlace.download = nombre.replace(/[^a-zA-Z0-9._-]/g, "_");
+    document.body.appendChild(enlace);
+    enlace.click();
+    enlace.remove();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(temporal), 1000);
+  }
 }
 
 export function listarMuestras(): Promise<Muestra[]> {
@@ -443,6 +538,21 @@ export function eliminarDatasetAnalisisAdmin(id: number): Promise<EliminacionDat
 
 export function crearMuestra(input: MuestraInput): Promise<Muestra> {
   return apiRequest<Muestra>("/muestras/", { method: "POST", body: JSON.stringify(input) });
+}
+
+/** Metadatos persistidos de una muestra propia, sin modificar imágenes asociadas. */
+export function obtenerMuestra(id: number): Promise<Muestra> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El identificador de la muestra no es válido.");
+  return apiRequest<Muestra>(`/muestras/${id}/`);
+}
+
+/** La carga de imágenes reutiliza el mismo id_muestra luego de guardar cambios. */
+export function actualizarMuestra(id: number, cambios: MuestraInput): Promise<Muestra> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El identificador de la muestra no es válido.");
+  return apiRequest<Muestra>(`/muestras/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify(cambios),
+  });
 }
 
 export function listarAnalisis(filters: { estado?: string; fecha_desde?: string; fecha_hasta?: string } = {}): Promise<Analisis[]> {

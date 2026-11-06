@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader, btnGhost } from "../components/app-ui";
 import { Dispersion, Histograma } from "../components/ReportCharts";
+import ImagenProtegida from "../components/ImagenProtegida";
 import { ApiError, descargarResultadosCsv, obtenerAnalisis, type Analisis } from "../lib/api";
 import { CHANNEL_LABELS, formatDate, titleCase } from "../lib/format";
 import {
@@ -172,7 +173,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         <div className={zoom ? "mt-5 overflow-auto border border-[var(--line)]" : "mt-5 flex justify-center overflow-hidden border border-[var(--line)]"}>
           {urlImagen ? (
             <div className={zoom ? "relative inline-block min-w-[1100px]" : "relative inline-block max-w-full"}>
-              <img
+              <ImagenProtegida
                 key={urlImagen}
                 src={urlImagen}
                 alt={"Imagen del análisis " + selected.id_analisis}

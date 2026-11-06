@@ -92,6 +92,7 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   await expect(page.getByText("Panel principal", { exact: true })).toBeVisible();
   await expect(page.getByText("Dataset de análisis #7", { exact: false })).toHaveCount(1);
   await expect(page.getByText("20 imágenes", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ver reporte", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Ver 20 imágenes" }).click();
   const fotos = page.locator('img[alt^="Resultado del análisis #"]');
@@ -107,6 +108,8 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   await toolbarPrimera.getByRole("button", { name: "Con detecciones" }).click();
   await expect(page.getByRole("img", { name: "Resultado del análisis #1", exact: true }))
     .toHaveAttribute("src", /#anotada-1$/);
+  await expect(page.locator("article").first().getByRole("link", { name: "Anotada", exact: true })).toHaveCount(0);
+  await expect(page.locator("article").first().getByRole("link", { name: "Original", exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Historial", exact: true }).click();
   await expect(page.getByText("LOTE-20-QA", { exact: true })).toBeVisible();
@@ -155,6 +158,35 @@ test("no presenta la original como una imagen anotada cuando la API repite la mi
   await expect(page.getByText(/La API devolvió la misma ruta para ambas imágenes/)).toBeVisible();
   await expect(page.getByRole("img", { name: "Resultado del análisis #1" }))
     .toHaveAttribute("src", imagenes[0].ruta_imagen_original);
+});
+
+test("análisis terminado con cero detecciones enseña la original y deshabilita la anotada", async ({ page }) => {
+  await page.addInitScript((profile) => {
+    window.localStorage.setItem("microplasticos.auth.v1", JSON.stringify({ access: "mock-access", refresh: "mock-refresh", user: profile }));
+  }, usuario);
+
+  const sinDetecciones = { ...imagenes[0], total_particulas: 0 };
+  const agrupado = { ...dataset, total_imagenes: 1, total_analisis: 1, total_particulas: 0,
+    estados: { EN_COLA: 0, EN_PROCESO: 0, COMPLETADO: 1, ERROR: 0 } };
+  await page.route("**/api/v1/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    const results = path.endsWith("/auth/perfil/") ? usuario
+      : path.endsWith("/datasets-analisis/7/") ? { ...agrupado, analisis: [sinDetecciones] }
+        : [agrupado];
+    await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+      success: true, status: 200, results, count: 1, next: null, previous: null,
+    }) });
+  });
+
+  await page.goto("/panel");
+  await page.getByRole("button", { name: "Ver 1 imágenes" }).click();
+  const toolbar = page.locator('[aria-label="Vista de imagen #1"]');
+  await expect(toolbar.getByRole("button", { name: "Con detecciones" })).toBeDisabled();
+  await expect(toolbar.getByRole("button", { name: "Original", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("img", { name: "Resultado del análisis #1" })).toHaveAttribute("src", sinDetecciones.ruta_imagen_original);
+  await expect(page.locator("strong").filter({ hasText: "0 detecciones" })).toBeVisible();
+  await expect(page.getByText("Sin detecciones; vista original")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Ver reporte", exact: true })).toBeEnabled();
 });
 
 test("el administrador ve datasets de diferentes usuarios sin mezclarlos con los ZIP de entrenamiento", async ({ page }) => {
@@ -264,8 +296,8 @@ test("reporte consolidado muestra anotaciones correctas al cambiar entre las 20 
   });
 
   await page.goto("/panel");
-  await page.getByRole("button", { name: "Ver 20 imágenes" }).click();
-  await page.getByRole("button", { name: "Ver reporte consolidado (20)" }).click();
+  // Se abre directamente desde el encabezado, sin expandir primero las fotos.
+  await page.getByRole("button", { name: "Ver reporte", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Imagen analizada" })).toBeVisible();
   const foto = (id: number) => page.getByRole("img", { name: `Imagen del análisis ${id}`, exact: true });
   await expect(foto(1)).toHaveAttribute("src", /#anotada-1$/);

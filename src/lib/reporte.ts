@@ -101,7 +101,9 @@ export function filasDeParticulas(analisis: Analisis[]): ParticleRow[] {
   return analisis.flatMap((item, indice) => item.particulas.map((particula) => ({
     ...particula,
     id_analisis: item.id_analisis,
-    imagen: item.ruta_imagen_original?.split("/").pop() || `Análisis #${item.id_analisis}`,
+    imagen: item.ruta_imagen_original?.includes("/private-media/")
+      ? `Análisis #${item.id_analisis}`
+      : item.ruta_imagen_original?.split("/").pop() || `Análisis #${item.id_analisis}`,
     imagen_indice: indice,
   })));
 }

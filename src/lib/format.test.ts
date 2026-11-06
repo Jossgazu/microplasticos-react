@@ -10,4 +10,11 @@ describe("título de análisis en el panel", () => {
     expect(nombreArchivoAnalisis(null, 21)).toBe("Imagen del análisis #21");
     expect(nombreArchivoAnalisis("https://servidor/%ZZ", 5)).toBe("Imagen del análisis #5");
   });
+  it("no muestra los segmentos técnicos de la API de imágenes privadas", () => {
+    expect(nombreArchivoAnalisis(
+      "https://microplasticos.duckdns.org/api/v1/private-media/analisis/76/original/", 76,
+    )).toBe("Imagen del análisis #76");
+    expect(nombreArchivoAnalisis("/api/v1/private-media/analisis/76/anotada/", 76))
+      .toBe("Imagen del análisis #76");
+  });
 });

@@ -12,7 +12,7 @@ import type { UploadedImage } from "./CargarImagenesPage";
 import { useReveal } from "../hooks/useReveal";
 import { useAuth } from "../auth/context";
 import { leerSesion } from "../lib/api";
-import { guardarFlujo, leerFlujo, limpiarFlujo } from "../lib/workflowSession";
+import { guardarFlujo, leerFlujo } from "../lib/workflowSession";
 import { eliminarImagenesSeleccionadas, guardarImagenesSeleccionadas, recuperarImagenesSeleccionadas } from "../lib/selectedFiles";
 import { existeLoteIniciado, iniciarProgresoLote, limpiarProgresoLote } from "../lib/batchProgress";
 import { parseAnalysisIds } from "../router";
@@ -115,6 +115,13 @@ export default function Home() {
     if (user?.id_usuario && imagesReady) guardarFlujo(user.id_usuario, sample, channel);
   }, [user?.id_usuario, sample, channel, imagesReady]);
 
+  // Persistir al editar/guardar antes de navegar: un Back, Forward o refresh
+  // no debe perder el id_muestra y provocar otro POST /muestras/.
+  const changeSample = useCallback((next: SampleData) => {
+    setSample(next);
+    if (user?.id_usuario) guardarFlujo(user.id_usuario, next, channel);
+  }, [user, channel]);
+
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   }, [pathname]);
@@ -171,12 +178,13 @@ export default function Home() {
   }, [navigate]);
   const openAnalysis = useCallback((id: number) => openGroup([id]), [openGroup]);
   const signOut = useCallback(() => {
-    if (user?.id_usuario) void eliminarImagenesSeleccionadas(user.id_usuario);
-    images.forEach((image) => URL.revokeObjectURL(image.preview));
-    limpiarFlujo();
-    limpiarProgresoLote();
-    void logout().finally(() => navigate({ to: "/", replace: true }));
-  }, [images, logout, navigate, user]);
+    void logout()
+      .then(() => {
+        images.forEach((image) => URL.revokeObjectURL(image.preview));
+        void navigate({ to: "/", replace: true });
+      })
+      .catch(() => setWorkflowError("No se pudo revocar la sesión en el servidor. Verifica la conexión y vuelve a intentar cerrar sesión."));
+  }, [images, logout, navigate]);
 
   if (loading) {
     return <main className="grid min-h-[100dvh] place-items-center"><p role="status" className="font-mono-sci text-[11px] uppercase tracking-[0.2em] text-[var(--petrol)]">Validando sesión…</p></main>;
@@ -246,7 +254,7 @@ export default function Home() {
       </div>
     ) : <Suspense fallback={cargandoVista}>
       {view === "panel" && <PanelPage onNavigate={navigateTo} onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
-      {view === "nueva" && <NuevaMuestraPage sample={sample} onChange={setSample} onNavigate={navigateTo} />}
+      {view === "nueva" && <NuevaMuestraPage sample={sample} onChange={changeSample} onNavigate={navigateTo} />}
       {view === "cargar" && <CargarImagenesPage sample={sample} images={images} onImagesChange={changeImages}
         onNavigate={navigateTo} onStart={(selectedChannel) => void startBatch(selectedChannel)} />}
       {view === "progreso" && <ProgresoPage sample={sample} images={images} channel={channel}
