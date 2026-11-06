@@ -1,251 +1,260 @@
-import { useEffect, useRef, useState } from "react";
-import { PageHeader, StatusBadge, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
-import { activarEntrenamiento, ApiError, crearEntrenamiento, importarModelo, listarDatasets, listarEntrenamientos, obtenerEntrenamiento, obtenerModeloActual, type DatasetVersion, type Entrenamiento, type ModeloActual } from "../lib/api";
+import { useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { PageHeader, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
+import {
+  activarModeloDisponible,
+  actualizarModeloDisponible,
+  ApiError,
+  importarModelo,
+  listarModelosDisponibles,
+  obtenerModeloActual,
+  type ModeloDisponible,
+} from "../lib/api";
 import { formatDate } from "../lib/format";
 
-export default function ReentrenarPage({ datasetIdInicial }: { datasetIdInicial?: number | null }) {
-  const [datasets, setDatasets] = useState<DatasetVersion[]>([]);
-  const [trainings, setTrainings] = useState<Entrenamiento[]>([]);
-  const [model, setModel] = useState<ModeloActual | null>(null);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [datasetId, setDatasetId] = useState(0);
-  const [epochs, setEpochs] = useState(50);
-  const [loading, setLoading] = useState(true);
-  const [launching, setLaunching] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [weights, setWeights] = useState<File | null>(null);
-  const [weightsVersion, setWeightsVersion] = useState("");
-  const [dragging, setDragging] = useState(false);
-  const weightsInput = useRef<HTMLInputElement>(null);
+function explicarError(reason: unknown): string {
+  return reason instanceof ApiError || reason instanceof Error
+    ? reason.message
+    : "No se pudo completar la operación.";
+}
+
+export default function ReentrenarPage({ datasetIdInicial: _datasetIdInicial }: { datasetIdInicial?: number | null }) {
+  // Este componente administra pesos YA entrenados; los ZIP y las épocas no participan en inferencia.
+  void _datasetIdInicial;
+  const queryClient = useQueryClient();
+  const { data: modelos = [], isPending: cargando, error: errorCarga, refetch } = useQuery({
+    queryKey: ["admin", "modelos"],
+    queryFn: listarModelosDisponibles,
+    staleTime: 30_000,
+  });
+  const { data: configuracion } = useQuery({
+    queryKey: ["admin", "modelo-actual"],
+    queryFn: obtenerModeloActual,
+    staleTime: 30_000,
+  });
+  const [nombreNuevo, setNombreNuevo] = useState("");
+  const [versionNueva, setVersionNueva] = useState("");
+  const [archivo, setArchivo] = useState<File | null>(null);
+  const [edicionId, setEdicionId] = useState<string | null>(null);
+  const [nombreEditado, setNombreEditado] = useState("");
+  const [versionEditada, setVersionEditada] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-  const [metricsOpen, setMetricsOpen] = useState(false);
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const [aviso, setAviso] = useState("");
+  const inputArchivo = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    let active = true;
-    Promise.all([listarDatasets(), listarEntrenamientos(), obtenerModeloActual()])
-      .then(([datasetRows, trainingRows, currentModel]) => {
-        if (!active) return;
-        setDatasets(datasetRows);
-        setTrainings(trainingRows);
-        setModel(currentModel);
-        if (datasetRows.length) setDatasetId(datasetRows.some((item) => item.id_dataset === datasetIdInicial) ? datasetIdInicial! : datasetRows[0].id_dataset);
-        const latest = trainingRows.find((item) => item.estado === "EN_COLA" || item.estado === "ENTRENANDO") || trainingRows[0];
-        if (latest) setSelectedId(latest.id_entrenamiento);
-      })
-      .catch((reason) => {
-        if (active) setError(reason instanceof ApiError ? reason.message : "No se pudo cargar el estado del modelo.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [datasetIdInicial]);
-
-  const selected = trainings.find((item) => item.id_entrenamiento === selectedId) || null;
-  const running = selected?.estado === "EN_COLA" || selected?.estado === "ENTRENANDO";
-
-  useEffect(() => {
-    if (!selectedId || !running) return;
-    const interval = window.setInterval(() => {
-      obtenerEntrenamiento(selectedId)
-        .then((updated) => setTrainings((current) => current.map((item) => (item.id_entrenamiento === updated.id_entrenamiento ? updated : item))))
-        .catch((reason) => setError(reason instanceof ApiError ? reason.message : "No se pudo actualizar el progreso."));
-    }, 2000);
-    return () => window.clearInterval(interval);
-  }, [running, selectedId]);
-
-  useEffect(() => {
-    if (!metricsOpen) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMetricsOpen(false);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [metricsOpen]);
-
-  const launch = async () => {
-    if (!datasetId || epochs < 1 || epochs > 300) {
-      setError("Selecciona un dataset y un número de épocas entre 1 y 300.");
-      return;
-    }
-    setLaunching(true);
-    setError("");
-    setNotice("");
-    try {
-      const created = await crearEntrenamiento(datasetId, epochs);
-      setTrainings((current) => [created, ...current]);
-      setSelectedId(created.id_entrenamiento);
-      setNotice(`Entrenamiento ${created.version} registrado. El progreso procederá del entrenador YOLO.`);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "No se pudo iniciar el entrenamiento.");
-    } finally {
-      setLaunching(false);
-    }
+  const invalidarCatalogo = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["admin", "modelos"] }),
+      queryClient.invalidateQueries({ queryKey: ["admin", "modelo-actual"] }),
+    ]);
   };
 
-  const activate = async () => {
-    if (!selected) return;
-    setError("");
-    try {
-      const updated = await activarEntrenamiento(selected.id_entrenamiento);
-      setTrainings((current) => current.map((item) => ({ ...item, activo: item.id_entrenamiento === updated.id_entrenamiento })));
-      setModel(await obtenerModeloActual());
-      setNotice(`${updated.version} está activo. Las próximas inferencias utilizarán estos pesos.`);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "No se pudo activar el modelo.");
-    }
-  };
+  const activar = useMutation({
+    mutationFn: activarModeloDisponible,
+    onSuccess: async (modelo) => {
+      setError("");
+      setAviso(`Ahora se utiliza ${modelo.nombre} (${modelo.version}) en los nuevos análisis.`);
+      await invalidarCatalogo();
+    },
+    onError: (reason) => setError(explicarError(reason)),
+  });
 
-  function seleccionarPesos(archivos: FileList | null) {
-    const archivo = archivos?.[0];
-    if (!archivo) return;
-    setError("");
-    setNotice("");
-    if (!archivo.name.toLowerCase().endsWith(".pt") || archivo.size <= 0 || archivo.size > 150 * 1024 * 1024) {
-      setWeights(null);
-      setError("Selecciona un archivo .pt de hasta 150 MB.");
-      return;
-    }
-    setWeights(archivo);
-    if (!weightsVersion.trim()) setWeightsVersion(archivo.name.replace(/\.pt$/i, "").replace(/[^a-zA-Z0-9._-]/g, "-").slice(0, 30));
-  }
+  const actualizar = useMutation({
+    mutationFn: (params: { id: string; nombre: string; version: string }) =>
+      actualizarModeloDisponible(params.id, { nombre: params.nombre, version: params.version }),
+    onSuccess: async (modelo) => {
+      setError("");
+      setAviso(`Datos de ${modelo.nombre} guardados. Los análisis anteriores mantienen su versión histórica.`);
+      setEdicionId(null);
+      await invalidarCatalogo();
+    },
+    onError: (reason) => setError(explicarError(reason)),
+  });
 
-  async function uploadWeights() {
-    if (!weights || !weightsVersion.trim()) {
-      setError("Selecciona los pesos .pt e indica su versión.");
-      return;
-    }
-    setImporting(true);
-    setError("");
-    setNotice("");
-    try {
-      const imported = await importarModelo(weightsVersion, weights);
-      setTrainings((current) => [imported, ...current]);
-      setSelectedId(imported.id_entrenamiento);
-      setWeights(null);
-      setWeightsVersion("");
-      if (weightsInput.current) weightsInput.current.value = "";
-      try {
-        // Solo se convierte en estándar después de que el backend compruebe
-        // realmente el checkpoint, su tarea YOLO y sus clases.
-        const activated = await activarEntrenamiento(imported.id_entrenamiento);
-        setTrainings((current) => current.map((item) =>
-          item.id_entrenamiento === activated.id_entrenamiento
-            ? activated
-            : { ...item, activo: false }
-        ));
-        setNotice(`Modelo YOLO ${activated.version} importado y activado como nueva versión estándar.`);
-        try {
-          setModel(await obtenerModeloActual());
-        } catch {
-          setNotice(`Modelo YOLO ${activated.version} activado. Recarga la página para actualizar el panel de versión activa.`);
-        }
-      } catch (activationError) {
-        const detalle = activationError instanceof ApiError
-          ? activationError.message
-          : "No se pudo validar el checkpoint.";
-        setError(`La versión ${imported.version} quedó guardada, pero NO está activa: ${detalle} Puedes revisarla y activarla después.`);
+  const importar = useMutation({
+    mutationFn: async () => {
+      if (!archivo) throw new Error("Selecciona un archivo YOLO .pt.");
+      if (!nombreNuevo.trim() || !versionNueva.trim()) throw new Error("Indica un nombre y una versión.");
+      if (!archivo.name.toLowerCase().endsWith(".pt") || archivo.size === 0 || archivo.size > 150 * 1024 * 1024) {
+        throw new Error("El modelo debe ser un .pt válido de hasta 150 MB.");
       }
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "No se pudo cargar el modelo.");
-    } finally {
-      setImporting(false);
+      return importarModelo(versionNueva.trim(), archivo, nombreNuevo.trim());
+    },
+    onSuccess: async (modelo) => {
+      setError("");
+      setAviso(`Modelo ${modelo.version} almacenado. Puedes activarlo desde el catálogo cuando quieras utilizarlo.`);
+      setArchivo(null);
+      setNombreNuevo("");
+      setVersionNueva("");
+      if (inputArchivo.current) inputArchivo.current.value = "";
+      await invalidarCatalogo();
+    },
+    onError: (reason) => setError(explicarError(reason)),
+  });
+
+  const actual = modelos.find((modelo) => modelo.activo) ?? null;
+
+  function prepararArchivo(candidato: File | undefined) {
+    if (!candidato) return;
+    setError("");
+    if (!candidato.name.toLowerCase().endsWith(".pt") || candidato.size < 1 || candidato.size > 150 * 1024 * 1024) {
+      setArchivo(null);
+      setError("Elige un checkpoint de Ultralytics .pt de hasta 150 MB.");
+      return;
     }
+    setArchivo(candidato);
+    const nombre = candidato.name.replace(/\.pt$/i, "").replace(/[^\p{L}\p{N}._ -]/gu, "-");
+    if (!nombreNuevo.trim()) setNombreNuevo(nombre.slice(0, 80));
+    if (!versionNueva.trim()) setVersionNueva(nombre.replace(/\s+/g, "-").slice(0, 30));
   }
 
-  const pct = selected ? Math.round((selected.epoca_actual / selected.epocas_totales) * 100) : 0;
-  const metrics = selected?.metricas && Object.keys(selected.metricas).length ? selected.metricas : model?.metricas || {};
+  function comenzarEdicion(modelo: ModeloDisponible) {
+    setError("");
+    setAviso("");
+    setEdicionId(modelo.id);
+    setNombreEditado(modelo.nombre);
+    setVersionEditada(modelo.version);
+  }
 
   return (
     <div>
-      <PageHeader eyebrow="Administración" title="Modelos y" accent="reentrenamiento" description="Importa modelos YOLO de detección (detect) o segmentación (segment), consulta las versiones guardadas y activa la que utilizarás para nuevos análisis." />
+      <PageHeader
+        eyebrow="Administración · Inferencia"
+        title="Modelos YOLO"
+        accent="disponibles"
+        description="Importa checkpoints .pt ya entrenados, asígnales un nombre y versión, y decide cuál se usa en los próximos análisis. No necesitas subir datasets de entrenamiento."
+      />
 
-      <div className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] md:grid-cols-2">
+      <section className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] md:grid-cols-2">
         <div className="bg-[var(--paper)] p-6 md:p-8">
-          <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Versión activa</p>
-          <p className="font-display mt-2 text-4xl">{loading ? "…" : model?.version || "No disponible"}</p>
-          <p className="mt-2 text-xs text-[var(--ink-soft)]">Origen: {model?.origen === "IMPORTADO" ? "Archivo cargado" : model?.origen === "ENTRENADO" ? "Reentrenamiento" : "Modelo inicial"}</p>
-          <ul className="mt-5 space-y-2 font-mono-sci text-[11px] text-[var(--ink-soft)]">
-            <li className="border-t border-[var(--line)] pt-2">Imagen de entrada: {model?.imagen_size || "—"} px</li>
-            <li className="border-t border-[var(--line)] pt-2">Confianza mínima: {model?.confianza ?? "—"}</li>
-            <li className="border-t border-[var(--line)] pt-2">Calibración: {model?.um_por_pixel ?? "—"} µm/píxel</li>
-          </ul>
+          <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Modelo activo</p>
+          <h2 className="mt-3 break-words font-display text-3xl">{cargando ? "Consultando…" : actual?.nombre || "No disponible"}</h2>
+          <p className="mt-2 font-mono-sci text-xs text-[var(--petrol)]">
+            {actual ? `Versión ${actual.version} · ${actual.origen === "PREDETERMINADO" ? "Incluido con Django" : "Checkpoint importado"}` : "No se pudo identificar el modelo activo"}
+          </p>
+          <p className="mt-4 text-sm text-[var(--ink-soft)]">
+            Al cambiar el modelo, sus pesos se aplican a los siguientes análisis. Las detecciones y reportes anteriores se mantienen intactos.
+          </p>
         </div>
         <div className="bg-[var(--ink)] p-6 text-[var(--paper)] md:p-8">
-          <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--paper)]/60">Configurar entrenamiento</p>
-          <div className="mt-5 space-y-4">
-            <Field label="Dataset" required><select value={datasetId} onChange={(event) => setDatasetId(Number(event.target.value))} disabled={running || launching} className={`${inputCls} cursor-pointer border-[var(--paper)]/30 text-[var(--paper)]`}><option value={0}>Seleccionar…</option>{datasets.map((dataset) => <option key={dataset.id_dataset} value={dataset.id_dataset} className="text-[var(--ink)]">{dataset.nombre} {dataset.version} · {dataset.total_imagenes} imágenes</option>)}</select></Field>
-            <Field label="Épocas" required hint="Entre 1 y 300. Un entrenamiento real puede tardar horas en CPU."><input type="number" min={1} max={300} value={epochs} onChange={(event) => setEpochs(Number(event.target.value))} disabled={running || launching} className={`${inputCls} border-[var(--paper)]/30 text-[var(--paper)]`} /></Field>
-          </div>
+          <h2 className="font-display text-xl">Configuración de inferencia</h2>
+          <dl className="mt-5 space-y-4 text-sm">
+            <div className="flex justify-between gap-3 border-b border-white/20 pb-2">
+              <dt className="opacity-70">Resolución de entrada</dt><dd>{configuracion?.imagen_size ?? "—"} px</dd>
+            </div>
+            <div className="flex justify-between gap-3 border-b border-white/20 pb-2">
+              <dt className="opacity-70">Confianza mínima</dt><dd>{configuracion?.confianza ?? "—"}</dd>
+            </div>
+            <div className="flex justify-between gap-3 border-b border-white/20 pb-2">
+              <dt className="opacity-70">Calibración</dt><dd>{configuracion?.um_por_pixel ?? "—"} µm/píxel</dd>
+            </div>
+          </dl>
         </div>
-      </div>
-
-      <section className="mt-8 border border-[var(--line-strong)] p-6 md:p-8">
-        <h2 className="font-display text-2xl">Importar nueva versión del modelo</h2>
-        <p className="mt-2 text-sm text-[var(--ink-soft)]">Admite checkpoints YOLO detect o segment con clases fibra y fragmento (opcionalmente, fibra azul). Si el backend verifica que son compatibles, el nuevo modelo pasa a ser la versión activa; el anterior se conserva en el historial.</p>
-        <div
-          role="button"
-          tabIndex={0}
-          aria-label="Cargar pesos .pt"
-          onClick={() => weightsInput.current?.click()}
-          onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); weightsInput.current?.click(); } }}
-          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(event) => { event.preventDefault(); setDragging(false); seleccionarPesos(event.dataTransfer.files); }}
-          className={`mt-5 cursor-pointer border-2 border-dashed px-5 py-10 text-center transition-colors ${dragging ? "border-[var(--petrol)] bg-[var(--paper-soft)]" : "border-[var(--line)] hover:bg-[var(--paper-soft)]"}`}>
-          <p className="font-display text-xl">{weights ? weights.name : "Arrastra best.pt o selecciónalo aquí"}</p>
-          <p className="mt-2 text-xs text-[var(--ink-soft)]">{weights ? (weights.size / 1024 / 1024).toFixed(1) + " MB · listo para validar e importar" : "Checkpoint YOLO detect o segment (.pt) · hasta 150 MB"}</p>
-          <input type="file" className="sr-only" ref={weightsInput} accept=".pt" onChange={(event) => seleccionarPesos(event.target.files)} tabIndex={-1} />
-        </div>
-        <div className="mt-4 grid items-end gap-4 sm:grid-cols-[1fr_auto]">
-          <Field label="Versión del modelo" required>
-            <input value={weightsVersion} onChange={(event) => setWeightsVersion(event.target.value)} maxLength={30} placeholder="yolo11-mp-v2" className={inputCls} />
-          </Field>
-          <button type="button" onClick={() => void uploadWeights()} disabled={importing || !weights || !weightsVersion.trim()} className={btnPrimary}>
-            {importing ? "Validando e importando…" : "Importar y activar .pt"}
-          </button>
-        </div>
-        <p className="mt-3 text-xs text-[var(--ink-soft)]">Importa solo archivos .pt de fuentes confiables: los checkpoints PyTorch pueden ejecutar código al abrirse. La activación se realiza después de comprobar su tipo de tarea y clases en el backend. Si la validación falla, se conserva la versión importada pero no sustituye al modelo anterior.</p>
       </section>
 
-      <div className="mt-8 border border-[var(--line-strong)] p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-4">
-          <div>
-            <p className="font-mono-sci text-[11px] uppercase tracking-[0.18em] text-[var(--ink-soft)]">Estado del trabajo</p>
-          <p className="mt-2 font-display text-2xl">{selected?.version || "Ningún modelo seleccionado"}</p>
-          </div>
-          {selected && <StatusBadge status={selected.estado === "ENTRENANDO" ? "En proceso" : selected.estado === "EN_COLA" ? "En cola" : selected.estado === "COMPLETADO" ? "Completado" : "Error"} />}
-          {selected?.origen !== "IMPORTADO" && <p className="font-display text-2xl text-[var(--petrol)]">{pct}%</p>}
+      <section className="mt-8" aria-busy={cargando}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-2xl">Catálogo de modelos</h2>
+          <button type="button" className={btnGhost} onClick={() => void refetch()}>Actualizar listado</button>
         </div>
-        {selected?.origen !== "IMPORTADO" && <div className="mt-4 h-2 w-full border border-[var(--line-strong)]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Progreso del reentrenamiento"><div className="h-full bg-[var(--petrol)] transition-[width]" style={{ width: `${pct}%` }} /></div>}
-        {selected && <p className="mt-3 font-mono-sci text-[11px] text-[var(--ink-soft)]">{selected.origen === "IMPORTADO" ? "Archivo importado" : `Época ${selected.epoca_actual} de ${selected.epocas_totales}`} · {formatDate(selected.fecha_inicio, true)}</p>}
-        {selected?.estado === "ERROR" && <p role="alert" className="mt-4 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{selected.error || "El entrenamiento falló."}</p>}
-        {selected?.estado === "COMPLETADO" && !selected.activo && <p role="status" className="mt-4 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">Modelo guardado, todavía inactivo. Puedes activarlo para que se utilice en los próximos análisis.</p>}
-      </div>
-
-      {trainings.length > 0 && <label className="mt-6 block max-w-md"><span className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Historial de modelos</span><select value={selectedId || ""} onChange={(event) => setSelectedId(Number(event.target.value))} className={`${inputCls} mt-2 cursor-pointer`}>{trainings.map((training) => <option key={training.id_entrenamiento} value={training.id_entrenamiento}>{training.version} · {training.origen === "IMPORTADO" ? "Importado" : training.estado}{training.activo ? " · ACTIVO" : ""}</option>)}</select></label>}
-
-      {error && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>}
-      {notice && <p role="status" className="mt-5 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">{notice}</p>}
-      <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <button type="button" onClick={() => setMetricsOpen(true)} disabled={!Object.keys(metrics).length} className={btnGhost}>Ver métricas</button>
-        {selected?.estado === "COMPLETADO" && !selected.activo && <button type="button" onClick={() => void activate()} className={btnGhost}>Activar este modelo</button>}
-        <button type="button" onClick={() => void launch()} disabled={running || launching || !datasets.length} className={btnPrimary}>{running ? "Entrenamiento en curso…" : launching ? "Registrando…" : "Lanzar reentrenamiento"}</button>
-      </div>
-      {!loading && !datasets.length && <p className="mt-4 text-right text-xs text-[var(--ink-soft)]">Primero registra un dataset en la sección Modelo y dataset.</p>}
-
-      {metricsOpen && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--ink)]/55 backdrop-blur-[2px] sm:items-center sm:p-6" onClick={(event) => { if (event.target === event.currentTarget) setMetricsOpen(false); }}>
-          <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Métricas del modelo" className="w-full max-w-2xl border border-[var(--line-strong)] bg-[var(--paper)]">
-            <div className="flex items-start justify-between border-b border-[var(--line)] px-6 pb-5 pt-6"><div><p className="font-mono-sci text-[10px] uppercase tracking-[0.24em] text-[var(--petrol)]">Métricas devueltas por Ultralytics</p><h2 className="font-display mt-2 text-3xl leading-none">Validación del modelo</h2></div><button type="button" onClick={() => setMetricsOpen(false)} aria-label="Cerrar" className="grid h-11 w-11 cursor-pointer place-items-center border border-[var(--line)] hover:bg-[var(--ink)] hover:text-[var(--paper)]">✕</button></div>
-            <dl className="p-6">{Object.entries(metrics).map(([key, value]) => <div key={key} className="flex items-center justify-between border-b border-[var(--line)] py-3"><dt className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{key}</dt><dd className="font-mono-sci text-[13px] text-[var(--petrol)]">{value.toFixed(4)}</dd></div>)}</dl>
-          </div>
+        <p className="mt-2 text-sm text-[var(--ink-soft)]">
+          El modelo predeterminado viene incluido en la imagen Docker; los modelos subidos mediante la web se conservan en el almacenamiento persistente.
+        </p>
+        {errorCarga && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">
+          {explicarError(errorCarga)}. Actualiza primero la API en Dokploy para habilitar este catálogo.
+        </p>}
+        {!cargando && !errorCarga && modelos.length === 0 && (
+          <p className="mt-5 border border-[var(--line-strong)] p-5 text-sm">No se encontraron modelos. Comprueba la configuración del servidor.</p>
+        )}
+        <div className="mt-5 space-y-4">
+          {modelos.map((modelo) => (
+            <article key={modelo.id} className="border border-[var(--line-strong)] bg-[var(--paper)] p-5">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="font-mono-sci text-[10px] uppercase tracking-[0.15em] text-[var(--ink-soft)]">
+                    {modelo.origen === "PREDETERMINADO" ? "Predeterminado · Django" : modelo.origen === "IMPORTADO" ? "Importado · .pt" : "Modelo entrenado"}
+                    {modelo.fecha_creacion ? ` · ${formatDate(modelo.fecha_creacion)}` : ""}
+                  </p>
+                  <h3 className="mt-2 break-words font-display text-xl">{modelo.nombre}</h3>
+                  <p className="mt-1 font-mono-sci text-xs text-[var(--petrol)]">Versión: {modelo.version}</p>
+                  <p className="mt-1 text-xs text-[var(--ink-soft)]">{modelo.disponible ? "Archivo disponible para inferencia" : "Archivo no encontrado en el servidor"}</p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {modelo.activo && <span className="border border-[var(--petrol)] px-3 py-2 text-xs font-semibold text-[var(--petrol)]">ACTIVO</span>}
+                  <button type="button" className={btnGhost} onClick={() => comenzarEdicion(modelo)} disabled={actualizar.isPending}>Editar nombre / versión</button>
+                  {!modelo.activo && (
+                    <button type="button" className={btnPrimary} disabled={!modelo.disponible || activar.isPending}
+                      onClick={() => { setError(""); setAviso(""); activar.mutate(modelo.id); }}>
+                      {activar.isPending && activar.variables === modelo.id ? "Activando…" : "Usar este modelo"}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {edicionId === modelo.id && (
+                <form className="mt-5 grid gap-3 border-t border-[var(--line)] pt-4 sm:grid-cols-[1fr_1fr_auto]"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!nombreEditado.trim() || !versionEditada.trim()) { setError("El nombre y la versión son obligatorios."); return; }
+                    actualizar.mutate({ id: modelo.id, nombre: nombreEditado.trim(), version: versionEditada.trim() });
+                  }}>
+                  <label className="text-xs text-[var(--ink-soft)]">Nombre
+                    <input type="text" maxLength={80} value={nombreEditado} onChange={(event) => setNombreEditado(event.target.value)} className={`${inputCls} mt-2 w-full`} required />
+                  </label>
+                  <label className="text-xs text-[var(--ink-soft)]">Versión
+                    <input type="text" maxLength={30} value={versionEditada} onChange={(event) => setVersionEditada(event.target.value)} className={`${inputCls} mt-2 w-full`} required />
+                  </label>
+                  <div className="flex items-end gap-2">
+                    <button type="submit" className={btnPrimary} disabled={actualizar.isPending}>{actualizar.isPending ? "Guardando…" : "Guardar"}</button>
+                    <button type="button" className={btnGhost} onClick={() => setEdicionId(null)}>Cancelar</button>
+                  </div>
+                </form>
+              )}
+            </article>
+          ))}
         </div>
-      )}
+      </section>
+
+      <section className="mt-9 border border-[var(--line-strong)] p-6 md:p-8">
+        <h2 className="font-display text-2xl">Importar un modelo entrenado</h2>
+        <p className="mt-2 text-sm text-[var(--ink-soft)]">
+          Sube directamente el checkpoint YOLO (.pt) de detección o segmentación con clases compatibles de microplásticos.
+          El servidor solo lo guarda y valida; no solicita dataset ZIP ni realiza entrenamiento.
+        </p>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <label className="block text-xs text-[var(--ink-soft)]">Nombre del modelo
+            <input type="text" maxLength={80} className={`${inputCls} mt-2 w-full`} placeholder="Detección de microplásticos" value={nombreNuevo}
+              onChange={(event) => setNombreNuevo(event.target.value)} />
+          </label>
+          <label className="block text-xs text-[var(--ink-soft)]">Versión
+            <input type="text" maxLength={30} className={`${inputCls} mt-2 w-full`} placeholder="v2.0" value={versionNueva}
+              onChange={(event) => setVersionNueva(event.target.value)} />
+          </label>
+        </div>
+        <div className="mt-5 flex flex-wrap items-center gap-4">
+          <label className={btnGhost}>Seleccionar archivo .pt
+            <input ref={inputArchivo} type="file" accept=".pt" className="sr-only"
+              onChange={(event) => prepararArchivo(event.target.files?.[0])} />
+          </label>
+          <span className="min-w-0 break-all text-xs text-[var(--ink-soft)]">
+            {archivo ? `${archivo.name} · ${(archivo.size / 1024 / 1024).toFixed(1)} MB` : "Ningún archivo seleccionado · máximo 150 MB"}
+          </span>
+          <button type="button" className={btnPrimary} disabled={importar.isPending || !archivo || !nombreNuevo.trim() || !versionNueva.trim()}
+            onClick={() => { setError(""); setAviso(""); importar.mutate(); }}>
+            {importar.isPending ? "Importando…" : "Guardar modelo .pt"}
+          </button>
+        </div>
+        <p className="mt-4 text-xs text-[var(--ink-soft)]">
+          Importa únicamente checkpoints de fuentes confiables: al activar pesos PyTorch, el backend los abre con Ultralytics.
+          El nuevo archivo se guarda como versión inactiva para que puedas elegir cuándo utilizarlo.
+        </p>
+      </section>
+
+      {error && <p role="alert" className="mt-6 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>}
+      {aviso && <p role="status" className="mt-6 border-l-2 border-[var(--petrol)] pl-3 text-sm text-[var(--petrol)]">{aviso}</p>}
+      <p className="mt-6 text-xs text-[var(--ink-soft)]">
+        Tareas compatibles con el proyecto: YOLO detect o segment. Cambiar el nombre o la versión
+        no modifica los archivos .pt ni los resultados anteriores.
+      </p>
     </div>
   );
 }

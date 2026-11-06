@@ -1,47 +1,33 @@
-import { useEffect, useState } from "react";
-import { PageHeader, StatusBadge, btnPrimary } from "../components/app-ui";
+import { PageHeader, btnPrimary } from "../components/app-ui";
 import type { AppView } from "../components/AppShell";
+import GrupoAnalisis from "../components/GrupoAnalisis";
 import { useAuth } from "../auth/context";
-import { ApiError, listarAnalisis, listarMuestras, type Analisis, type Muestra } from "../lib/api";
-import { formatDate, nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
+import { usePaginaDataset } from "../hooks/useDatasetQueries";
 
 type Props = {
   onNavigate: (view: AppView) => void;
   onOpenAnalysis: (id: number) => void;
+  onOpenGroup: (ids: number[]) => void;
 };
 
-export default function PanelPage({ onNavigate, onOpenAnalysis }: Props) {
-  const { user } = useAuth();
-  const [analyses, setAnalyses] = useState<Analisis[]>([]);
-  const [samples, setSamples] = useState<Muestra[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    Promise.all([listarAnalisis(), listarMuestras()])
-      .then(([analysisRows, sampleRows]) => {
-        if (!active) return;
-        setAnalyses(analysisRows);
-        setSamples(sampleRows);
-      })
-      .catch((reason) => {
-        if (active) setError(reason instanceof ApiError ? reason.message : "No se pudo cargar el panel.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
+const fechaMesActual = () => {
   const now = new Date();
-  const monthCount = analyses.filter((analysis) => {
-    const date = new Date(analysis.fecha_analisis);
-    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-  }).length;
-  const model = analyses[0]?.modelo_version || "Sin ejecuciones";
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+};
+
+export default function PanelPage({ onNavigate, onOpenAnalysis, onOpenGroup }: Props) {
+  const { user } = useAuth();
+  const usuario = user?.id_usuario ?? 0;
+  const mes = fechaMesActual();
+  const datasetsQuery = usePaginaDataset(usuario);
+  const mesQuery = usePaginaDataset(usuario, false, { fecha_desde: mes });
+  const page = datasetsQuery.data;
+  const pageMes = mesQuery.data;
+  const loading = datasetsQuery.isPending || mesQuery.isPending;
+  const error = datasetsQuery.error || mesQuery.error;
+
+  const recientes = page?.results.slice(0, 5) || [];
+  const imagenesRecientes = recientes.reduce((total, dataset) => total + dataset.total_imagenes, 0);
   const firstName = user?.nombres || user?.nombre_completo.split(" ")[0] || "Investigador";
 
   return (
@@ -55,13 +41,13 @@ export default function PanelPage({ onNavigate, onOpenAnalysis }: Props) {
       />
 
       {error && (
-        <p role="alert" className="mb-6 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>
+        <p role="alert" className="mb-6 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error.message || "No se pudo cargar el panel."}</p>
       )}
       <div className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-3" aria-busy={loading}>
         {[
-          { value: loading ? "…" : String(monthCount), label: "Análisis este mes" },
-          { value: loading ? "…" : String(samples.length), label: "Muestras registradas" },
-          { value: loading ? "…" : model, label: "Modelo utilizado recientemente" },
+          { value: pageMes ? String(pageMes.count) : "…", label: "Muestras recolectadas este mes" },
+          { value: page ? String(page.count) : "…", label: "Datasets de análisis" },
+          { value: page ? String(imagenesRecientes) : "…", label: "Imágenes en los 5 datasets recientes" },
         ].map((kpi) => (
           <div key={kpi.label} className="bg-[var(--paper)] px-6 py-8">
             <p className="break-words font-display text-4xl leading-none text-[var(--ink)]">{kpi.value}</p>
@@ -72,42 +58,15 @@ export default function PanelPage({ onNavigate, onOpenAnalysis }: Props) {
 
       <section className="mt-12">
         <div className="flex items-baseline justify-between gap-4">
-          <h2 className="font-display text-2xl">Actividad reciente</h2>
+          <h2 className="font-display text-2xl">Datasets recientes</h2>
           <button type="button" onClick={() => onNavigate("historial")} className="link-sweep cursor-pointer font-mono-sci text-[11px] uppercase tracking-[0.18em] text-[var(--petrol)]">
             Ver historial completo
           </button>
         </div>
-        <div className="mt-5 border border-[var(--line-strong)]">
+        <div className="mt-5 space-y-4">
           {loading && <p className="px-5 py-8 text-sm text-[var(--ink-soft)]">Consultando actividad real…</p>}
-          {!loading && analyses.length === 0 && (
-            <div className="px-5 py-8">
-              <p className="text-sm text-[var(--ink-soft)]">Todavía no hay análisis. Registra una muestra para ejecutar el primero.</p>
-            </div>
-          )}
-          {analyses.slice(0, 5).map((analysis, index) => (
-            <article key={analysis.id_analisis} className={`grid gap-3 px-5 py-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center ${index > 0 ? "border-t border-[var(--line)]" : ""}`}>
-              <div className="min-w-0 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <h3 className="min-w-0 break-words text-sm font-semibold text-[var(--ink)]">
-                    <span className="font-mono-sci text-xs text-[var(--petrol)]">#{analysis.id_analisis}</span>
-                    <span className="mx-2 text-[var(--ink-soft)]">·</span>
-                    {nombreArchivoAnalisis(analysis.ruta_imagen_original, analysis.id_analisis)}
-                  </h3>
-                  <StatusBadge status={STATUS_LABELS[analysis.estado] || analysis.estado} />
-                </div>
-                <p className="text-xs text-[var(--ink-soft)]">Muestra {analysis.muestra.codigo} · {analysis.muestra.punto_monitoreo}</p>
-                <p className="font-mono-sci text-[11px] text-[var(--ink-soft)]">
-                  {formatDate(analysis.fecha_analisis, true)} · {analysis.estado === "COMPLETADO"
-                    ? `${analysis.total_particulas} ${analysis.total_particulas === 1 ? "detección" : "detecciones"}`
-                    : "Sin resultado final"}
-                </p>
-              </div>
-              <button type="button" onClick={() => onOpenAnalysis(analysis.id_analisis)} disabled={analysis.estado !== "COMPLETADO"}
-                className="min-h-10 shrink-0 self-start border border-[var(--line-strong)] px-4 py-2 text-xs font-medium transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] disabled:cursor-not-allowed disabled:opacity-40 sm:self-center">
-                {analysis.estado === "COMPLETADO" ? "Ver reporte" : STATUS_LABELS[analysis.estado] || "Pendiente"}
-              </button>
-            </article>
-          ))}
+          {!loading && recientes.length === 0 && <p className="border border-[var(--line-strong)] px-5 py-8 text-sm text-[var(--ink-soft)]">Todavía no hay datasets. Registra una muestra y carga imágenes para comenzar.</p>}
+          {recientes.map((dataset) => <GrupoAnalisis key={dataset.id_muestra} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
         </div>
       </section>
 
@@ -119,8 +78,8 @@ export default function PanelPage({ onNavigate, onOpenAnalysis }: Props) {
         </button>
         <button type="button" onClick={() => onNavigate("historial")} className="group cursor-pointer bg-[var(--paper)] px-6 py-7 text-left transition-colors hover:bg-[var(--paper-soft)]">
           <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--petrol)]">Consulta</p>
-          <p className="font-display mt-2 text-2xl leading-tight">Revisar análisis anteriores</p>
-          <p className="mt-2 max-w-[42ch] text-sm text-[var(--ink-soft)]">Filtra por fecha y estado, y abre el reporte de cada imagen procesada.</p>
+          <p className="font-display mt-2 text-2xl leading-tight">Revisar datasets anteriores</p>
+          <p className="mt-2 max-w-[42ch] text-sm text-[var(--ink-soft)]">Consulta los lotes, inspecciona cada imagen y abre sus reportes.</p>
         </button>
       </section>
     </div>

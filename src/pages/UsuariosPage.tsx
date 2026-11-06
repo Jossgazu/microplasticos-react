@@ -1,12 +1,21 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader, StatusBadge, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
 import { actualizarUsuario, ApiError, crearUsuario, listarUsuarios, type Usuario } from "../lib/api";
+import { useAuth } from "../auth/context";
 
 type FormState = { name: string; username: string; email: string; role: string; password: string; active: boolean };
 const EMPTY_FORM: FormState = { name: "", username: "", email: "", role: "INVESTIGADOR", password: "", active: true };
 
 export default function UsuariosPage() {
-  const [users, setUsers] = useState<Usuario[]>([]);
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const usersQuery = useQuery({
+    queryKey: ["usuarios", user?.id_usuario],
+    queryFn: listarUsuarios,
+    enabled: Boolean(user?.id_usuario),
+  });
+  const users = usersQuery.data || [];
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editing, setEditing] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -14,26 +23,8 @@ export default function UsuariosPage() {
   const [filterRol, setFilterRol] = useState("todos");
   const [filterEstado, setFilterEstado] = useState("todos");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    listarUsuarios()
-      .then((rows) => {
-        if (active) {
-          setUsers(rows);
-          setError("");
-        }
-      })
-      .catch((reason) => {
-        if (active) setError(reason instanceof ApiError ? reason.message : "No se pudieron cargar los usuarios.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => { active = false; };
-  }, []);
+  const loading = usersQuery.isPending;
 
   const filtered = users.filter((user) => {
     if (filterRol !== "todos" && user.rol !== filterRol) return false;
@@ -67,14 +58,13 @@ export default function UsuariosPage() {
     try {
       if (editing) {
         const updated = await actualizarUsuario(editing, { nombre_completo: form.name, rol: form.role, activo: form.active });
-        setUsers((current) => current.map((user) => (user.id_usuario === editing ? updated : user)));
         setNotice(`Usuario ${updated.username} actualizado.`);
       } else {
         const created = await crearUsuario({ nombre_completo: form.name, username: form.username.trim(), email: form.email.trim(), password: form.password, rol: form.role, activo: form.active });
-        setUsers((current) => [...current, created]);
         setNotice(`Usuario ${created.username} creado.`);
       }
       reset();
+      void queryClient.invalidateQueries({ queryKey: ["usuarios", user?.id_usuario] });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo guardar el usuario.");
     } finally {
@@ -85,8 +75,8 @@ export default function UsuariosPage() {
   const toggleActive = async (user: Usuario) => {
     setError("");
     try {
-      const updated = await actualizarUsuario(user.id_usuario, { nombre_completo: user.nombre_completo, rol: user.rol, activo: !user.activo });
-      setUsers((current) => current.map((item) => (item.id_usuario === user.id_usuario ? updated : item)));
+      await actualizarUsuario(user.id_usuario, { nombre_completo: user.nombre_completo, rol: user.rol, activo: !user.activo });
+      void queryClient.invalidateQueries({ queryKey: ["usuarios"] });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo cambiar el estado.");
     }

@@ -9,6 +9,7 @@ export type AppView =
   | "reporte"
   | "historial"
   | "usuarios"
+  | "datasets-analisis-admin"
   | "dataset"
   | "reentrenar";
 
@@ -27,9 +28,9 @@ const NAV_MAIN: { key: AppView; label: string }[] = [
 ];
 
 const NAV_ADMIN: { key: AppView; label: string }[] = [
-  { key: "dataset", label: "Modelo y dataset" },
+  { key: "datasets-analisis-admin", label: "Datasets de análisis" },
   { key: "usuarios", label: "Usuarios" },
-  { key: "reentrenar", label: "Reentrenar" },
+  { key: "reentrenar", label: "Modelos YOLO" },
 ];
 
 function NavButton({ item, active, onClick }: { item: { key: AppView; label: string }; active: boolean; onClick: () => void }) {

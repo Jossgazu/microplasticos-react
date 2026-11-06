@@ -7,7 +7,6 @@ const directory = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(directory, "../..");
 const artifacts = path.resolve(directory, "../artifacts");
 const imagePath = path.join(root, "code", "predicciones", "prueba", "LC C4.jpg");
-const datasetPath = path.join(artifacts, "dataset-e2e.zip");
 
 async function login(page: import("@playwright/test").Page, email: string, password: string) {
   await page.goto("/");
@@ -32,7 +31,7 @@ test("flujo real: registro, muestra, YOLO, reporte, CSV, historial y JWT", async
   await page.getByRole("button", { name: "Registrar investigador", exact: true }).click();
   await expect(page.getByText("Panel principal", { exact: true })).toBeVisible();
   await expect(page.getByText("Prueba.", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Todavía no hay análisis/)).toBeVisible();
+  await expect(page.getByText(/Todavía no hay datasets/)).toBeVisible();
   await page.screenshot({ path: path.join(artifacts, "01-panel.png"), fullPage: true });
 
   await page.getByRole("button", { name: "+ Nueva muestra", exact: true }).first().click();
@@ -71,9 +70,10 @@ test("flujo real: registro, muestra, YOLO, reporte, CSV, historial y JWT", async
   expect(csv).toContain("FIBRA");
 
   await page.getByRole("button", { name: "Historial", exact: true }).click();
-  const row = page.locator("tr").filter({ hasText: sample });
-  await expect(row).toBeVisible();
-  await row.getByRole("button", { name: "[Ver]", exact: true }).click();
+  const datasetCard = page.locator("article").filter({ hasText: sample });
+  await expect(datasetCard).toBeVisible();
+  await datasetCard.getByRole("button", { name: "Ver 1 imágenes" }).click();
+  await datasetCard.getByRole("button", { name: "Ver reporte de imagen" }).click();
   await expect(page.getByRole("heading", { name: `Muestra ${sample}` })).toBeVisible();
 
   await page.getByRole("button", { name: "Cerrar sesión", exact: true }).click();
@@ -92,7 +92,7 @@ test("flujo real: registro, muestra, YOLO, reporte, CSV, historial y JWT", async
   await page.getByRole("button", { name: "Cerrar sesión", exact: true }).click();
 });
 
-test("administración real: usuarios, dataset y estado del modelo", async ({ page }) => {
+test("administración real: usuarios y catálogo de modelos YOLO ya entrenados", async ({ page }) => {
   await login(page, "admin-e2e@example.com", "AdminE2E2026!");
 
   await page.getByRole("button", { name: "Usuarios", exact: true }).click();
@@ -105,17 +105,11 @@ test("administración real: usuarios, dataset y estado del modelo", async ({ pag
   await page.getByRole("button", { name: "Crear cuenta", exact: true }).click();
   await expect(page.getByText(/creado\.$/)).toBeVisible();
 
-  await page.getByRole("button", { name: "Modelo y dataset", exact: true }).click();
-  await page.getByLabel("Versión", { exact: false }).fill(`e2e-${suffix}`);
-  await page.locator('input[type="file"]').setInputFiles(datasetPath);
-  await page.getByRole("button", { name: "Guardar dataset", exact: true }).click();
-  await expect(page.getByText(/registrado con 1 imágenes/)).toBeVisible();
-  await expect(page.getByText(`e2e-${suffix}`, { exact: true })).toBeVisible();
-
-  await page.getByRole("button", { name: "Reentrenar", exact: true }).click();
-  await expect(page.getByText("Versión activa", { exact: true })).toBeVisible();
-  await expect(page.getByText("yolo11m-mp-v1", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Lanzar reentrenamiento", exact: true })).toBeEnabled();
+  await page.getByRole("button", { name: "Modelos YOLO", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Catálogo de modelos" })).toBeVisible();
+  await expect(page.getByText(/Predeterminado · Django/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Importar un modelo entrenado" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Lanzar reentrenamiento" })).toHaveCount(0);
   await page.screenshot({ path: path.join(artifacts, "04-admin-modelo.png"), fullPage: true });
   await page.getByRole("button", { name: "Cerrar sesión", exact: true }).click();
 });

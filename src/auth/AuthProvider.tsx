@@ -12,6 +12,10 @@ import {
   type Usuario,
 } from "../lib/api";
 import { AuthContext } from "./context";
+import { limpiarCacheDatasetsAnalisis } from "../store/datasetsAnalisis";
+import { limpiarFlujo } from "../lib/workflowSession";
+import { limpiarProgresoLote } from "../lib/batchProgress";
+import { eliminarImagenesSeleccionadas } from "../lib/selectedFiles";
 
 export default function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<Usuario | null>(() => leerSesion()?.user || null);
@@ -42,6 +46,11 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const expired = () => {
+      limpiarCacheDatasetsAnalisis();
+      limpiarFlujo();
+      limpiarProgresoLote();
+      const userId = leerSesion()?.user.id_usuario;
+      if (userId) void eliminarImagenesSeleccionadas(userId);
       setUser(null);
       setLoading(false);
     };
@@ -55,18 +64,29 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
       loading,
       login: async (email: string, password: string) => {
         const session: Sesion = await iniciarSesion(email, password);
+        limpiarCacheDatasetsAnalisis();
+        limpiarFlujo();
+        limpiarProgresoLote();
         guardarSesion(session);
         setUser(session.user);
       },
       register: async (name: string, email: string, password: string) => {
         const session = await registrar(name, email, password);
+        limpiarCacheDatasetsAnalisis();
+        limpiarFlujo();
+        limpiarProgresoLote();
         guardarSesion(session);
         setUser(session.user);
       },
       logout: async () => {
+        const userId = leerSesion()?.user.id_usuario;
         try {
           await cerrarSesion();
         } finally {
+          limpiarCacheDatasetsAnalisis();
+          limpiarFlujo();
+          limpiarProgresoLote();
+          if (userId) void eliminarImagenesSeleccionadas(userId);
           limpiarSesion();
           setUser(null);
         }

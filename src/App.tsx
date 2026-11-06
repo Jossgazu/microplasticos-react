@@ -1,10 +1,6 @@
-import { Routes, Route } from 'react-router'
-import Home from './pages/Home'
+import { RouterProvider } from '@tanstack/react-router'
+import { router } from './router'
 
 export default function App() {
-  return (
-    <Routes>
-      <Route path="/" element={<Home />} />
-    </Routes>
-  )
+  return <RouterProvider router={router} />
 }

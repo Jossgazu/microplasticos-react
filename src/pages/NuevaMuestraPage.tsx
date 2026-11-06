@@ -3,6 +3,7 @@ import { PageHeader, Field, inputCls, btnPrimary, btnGhost } from "../components
 import type { AppView } from "../components/AppShell";
 import { ApiError, crearMuestra } from "../lib/api";
 import Stepper from "../components/Stepper";
+import { invalidarDatasetsAnalisis } from "../store/datasetsAnalisis";
 import type { SampleData } from "../lib/workflow";
 
 type Props = {
@@ -47,6 +48,7 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
         longitud: sample.lng ? Number(sample.lng) : null,
         observaciones: sample.obs.trim(),
       });
+      invalidarDatasetsAnalisis(created.id_muestra);
       onChange({ ...sample, id_muestra: created.id_muestra, codigo: created.codigo });
       onNavigate("cargar");
     } catch (reason) {

@@ -10,9 +10,10 @@ type Props = {
   initialMode: Mode;
   onSuccess: () => void;
   onBack: () => void;
+  onModeChange?: (mode: Mode) => void;
 };
 
-export default function LoginPage({ initialMode, onSuccess, onBack }: Props) {
+export default function LoginPage({ initialMode, onSuccess, onBack, onModeChange }: Props) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState<Mode>(initialMode);
   const [error, setError] = useState("");
@@ -98,6 +99,7 @@ export default function LoginPage({ initialMode, onSuccess, onBack }: Props) {
                 onClick={() => {
                   setMode(m);
                   setError("");
+                  onModeChange?.(m);
                 }}
                 className={`cursor-pointer px-4 py-3.5 font-mono-sci text-[11px] uppercase tracking-[0.18em] transition-colors ${
                   mode === m

@@ -89,6 +89,60 @@ export type Analisis = {
   particulas: Particula[];
 };
 
+// Una Muestra representa un lote de imágenes. Los datasets ZIP para entrenar
+// modelos se gestionan por separado en /admin/datasets/.
+export type ImagenDatasetAnalisis = {
+  id_analisis: number;
+  fecha_analisis: string;
+  estado: Analisis["estado"];
+  modelo_version?: string;
+  total_particulas: number;
+  ruta_imagen_original: string | null;
+  ruta_imagen_segmentada: string | null;
+};
+
+export type DatasetAnalisis = {
+  id_muestra: number;
+  codigo: string;
+  punto_monitoreo: string;
+  latitud: string | null;
+  longitud: string | null;
+  fecha_colecta: string;
+  observaciones: string | null;
+  fecha_registro: string;
+  total_imagenes: number;
+  total_analisis: number;
+  total_particulas: number;
+  estado: string;
+  estados: Record<Analisis["estado"], number>;
+  ultima_fecha: string | null;
+  preview_url: string | null;
+  imagen_reciente: Pick<ImagenDatasetAnalisis, "id_analisis" | "fecha_analisis" | "estado" | "ruta_imagen_original" | "ruta_imagen_segmentada"> | null;
+  usuario?: Pick<Usuario, "id_usuario" | "username" | "nombre_completo" | "email">;
+};
+
+export type DatasetAnalisisDetalle = DatasetAnalisis & {
+  analisis: ImagenDatasetAnalisis[];
+};
+
+export type PaginaDatasetsAnalisis = {
+  results: DatasetAnalisis[];
+  count: number;
+  next: string | null;
+  previous: string | null;
+};
+
+export type FiltrosDatasetsAnalisis = {
+  page?: number;
+  page_size?: number;
+  estado?: string;
+  fecha_desde?: string;
+  fecha_hasta?: string;
+  codigo?: string;
+  punto_monitoreo?: string;
+  usuario?: number;
+};
+
 export type Distribucion = { clase: string; total: number };
 
 export type Reporte = {
@@ -322,6 +376,34 @@ export function listarMuestras(): Promise<Muestra[]> {
   return listarTodo<Muestra>("/muestras/");
 }
 
+function queryDatasets(filters: FiltrosDatasetsAnalisis): string {
+  const params = new URLSearchParams();
+  Object.entries(filters).forEach(([key, value]) => {
+    if (value !== undefined && value !== "" && value !== "todos") params.set(key, String(value));
+  });
+  return params.toString();
+}
+
+export async function listarDatasetsAnalisis(filters: FiltrosDatasetsAnalisis = {}, admin = false): Promise<PaginaDatasetsAnalisis> {
+  const base = admin ? "/admin/datasets-analisis/" : "/datasets-analisis/";
+  const query = queryDatasets(filters);
+  const response = await fetchApi(`${base}${query ? `?${query}` : ""}`);
+  const payload = (await leerPayload(response)) as Envelope<DatasetAnalisis[]> | null;
+  if (!response.ok || !payload) throw new ApiError(mensajeDeError(payload, response.status), response.status);
+  return {
+    results: payload.results,
+    count: payload.count ?? payload.results.length,
+    next: payload.next ?? null,
+    previous: payload.previous ?? null,
+  };
+}
+
+export function obtenerDatasetAnalisis(id: number, admin = false): Promise<DatasetAnalisisDetalle> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El dataset solicitado no es válido.");
+  const base = admin ? "/admin/datasets-analisis/" : "/datasets-analisis/";
+  return apiRequest<DatasetAnalisisDetalle>(`${base}${id}/`);
+}
+
 export function crearMuestra(input: MuestraInput): Promise<Muestra> {
   return apiRequest<Muestra>("/muestras/", { method: "POST", body: JSON.stringify(input) });
 }
@@ -443,6 +525,8 @@ export type Entrenamiento = {
 };
 
 export type ModeloActual = {
+  id?: string;
+  nombre?: string;
   version: string;
   ruta: string;
   origen: "ENTRENADO" | "IMPORTADO" | "PREDETERMINADO";
@@ -452,6 +536,38 @@ export type ModeloActual = {
   entrenamiento_activo: number | null;
   metricas: Record<string, number>;
 };
+
+/** Un checkpoint YOLO listo para inferencia; no necesita un dataset de entrenamiento. */
+export type ModeloDisponible = {
+  id: string;
+  nombre: string;
+  version: string;
+  origen: "PREDETERMINADO" | "IMPORTADO" | "ENTRENADO";
+  activo: boolean;
+  disponible: boolean;
+  archivo: string | null;
+  id_entrenamiento: number | null;
+  estado: string;
+  dataset: number | null;
+  fecha_creacion?: string | null;
+};
+
+export function listarModelosDisponibles(): Promise<ModeloDisponible[]> {
+  return apiRequest<ModeloDisponible[]>("/admin/modelos/");
+}
+
+export function actualizarModeloDisponible(id: string, input: { nombre?: string; version?: string }): Promise<ModeloDisponible> {
+  if (!/^predeterminado$|^importado-\d+$/.test(id)) throw new ApiError("Identificador de modelo inválido.");
+  return apiRequest<ModeloDisponible>(`/admin/modelos/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function activarModeloDisponible(id: string): Promise<ModeloDisponible> {
+  if (!/^predeterminado$|^importado-\d+$/.test(id)) throw new ApiError("Identificador de modelo inválido.");
+  return apiRequest<ModeloDisponible>(`/admin/modelos/${id}/activar/`, { method: "POST" });
+}
 
 export function listarUsuarios(): Promise<Usuario[]> {
   return listarTodo<Usuario>("/admin/usuarios/");
@@ -496,9 +612,10 @@ export function crearEntrenamiento(datasetId: number, epocas: number): Promise<E
   });
 }
 
-export function importarModelo(version: string, archivo: File): Promise<Entrenamiento> {
+export function importarModelo(version: string, archivo: File, nombre?: string): Promise<Entrenamiento> {
   const body = new FormData();
   body.append("version", version.trim());
+  if (nombre?.trim()) body.append("nombre", nombre.trim());
   body.append("archivo", archivo, archivo.name);
   return apiRequest<Entrenamiento>("/admin/modelos/importar/", { method: "POST", body });
 }

@@ -1,0 +1,132 @@
+import { useState } from "react";
+import { useAuth } from "../auth/context";
+import {
+  type DatasetAnalisis,
+  type ImagenDatasetAnalisis,
+} from "../lib/api";
+import { formatDate, nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
+import { useDetalleDataset } from "../hooks/useDatasetQueries";
+import { StatusBadge, btnGhost } from "./app-ui";
+
+const ESTADO_DATASET: Record<string, string> = {
+  SIN_IMAGENES: "Sin imágenes", EN_COLA: "En cola", EN_PROCESO: "En proceso",
+  COMPLETADO: "Completado", PARCIAL: "Parcial", ERROR: "Error",
+};
+
+function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
+  const [falloAnotada, setFalloAnotada] = useState(false);
+  const [falloOriginal, setFalloOriginal] = useState(false);
+  const [modo, setModo] = useState<"anotada" | "original">("anotada");
+  const anotada = modo === "anotada" && imagen.ruta_imagen_segmentada && !falloAnotada;
+  const url = anotada ? imagen.ruta_imagen_segmentada : imagen.ruta_imagen_original;
+
+  return (
+    <div className="min-w-0 border border-[var(--line)] bg-[var(--paper)]">
+      <div className="flex h-36 items-center justify-center overflow-hidden bg-[var(--paper-soft)]">
+        {url && !(falloOriginal && !anotada) ? (
+          <img src={url} alt={`Resultado del análisis #${imagen.id_analisis}`} loading="lazy" className="h-full w-full object-contain"
+            onError={() => {
+              if (anotada) setFalloAnotada(true);
+              else setFalloOriginal(true);
+            }} />
+        ) : <span className="px-2 text-center text-xs text-[var(--ink-soft)]">Imagen no disponible</span>}
+      </div>
+      <div className="space-y-2 p-3">
+        <div className="flex gap-1" aria-label={`Vista de imagen #${imagen.id_analisis}`}>
+          <button type="button" onClick={() => setModo("original")} disabled={!imagen.ruta_imagen_original}
+            aria-pressed={modo === "original"} className={`min-w-0 flex-1 border px-1 py-2 text-[10px] ${modo === "original" ? "border-[var(--petrol)] text-[var(--petrol)]" : "border-[var(--line)]"} disabled:opacity-40`}>
+            Original
+          </button>
+          <button type="button" onClick={() => setModo("anotada")} disabled={!imagen.ruta_imagen_segmentada || falloAnotada}
+            aria-pressed={modo === "anotada"} className={`min-w-0 flex-1 border px-1 py-2 text-[10px] ${modo === "anotada" ? "border-[var(--petrol)] text-[var(--petrol)]" : "border-[var(--line)]"} disabled:opacity-40`}>
+            Con detecciones
+          </button>
+        </div>
+        <p className="truncate font-mono-sci text-[11px] text-[var(--petrol)]" title={nombreArchivoAnalisis(imagen.ruta_imagen_original, imagen.id_analisis)}>
+          #{imagen.id_analisis} · {nombreArchivoAnalisis(imagen.ruta_imagen_original, imagen.id_analisis)}
+        </p>
+        <p className="text-[11px] text-[var(--ink-soft)]">
+          {STATUS_LABELS[imagen.estado] || imagen.estado} · {imagen.total_particulas} detecciones
+        </p>
+        <p className="text-[11px] text-[var(--ink-soft)]">
+          {anotada ? "Vista con detecciones" : modo === "original" ? "Vista original" : imagen.estado === "COMPLETADO" ? "Se muestra la original; anotación no disponible" : "Imagen original"}
+        </p>
+        <div className="flex flex-wrap gap-3 text-[11px]">
+          {imagen.ruta_imagen_original && <a href={imagen.ruta_imagen_original} target="_blank" rel="noreferrer" className="text-[var(--petrol)] underline underline-offset-2">Original</a>}
+          {imagen.ruta_imagen_segmentada && <a href={imagen.ruta_imagen_segmentada} target="_blank" rel="noreferrer" className="text-[var(--petrol)] underline underline-offset-2">Anotada</a>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+type Props = {
+  dataset: DatasetAnalisis;
+  admin?: boolean;
+  onOpenAnalysis?: (id: number) => void;
+  onOpenGroup?: (ids: number[]) => void;
+};
+
+export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, onOpenGroup }: Props) {
+  const { user } = useAuth();
+  const usuario = user?.id_usuario ?? 0;
+  const [expanded, setExpanded] = useState(false);
+  const revision = [
+    dataset.estados.COMPLETADO, dataset.estados.ERROR,
+    dataset.estados.EN_COLA, dataset.estados.EN_PROCESO,
+  ].join(":");
+  const detailQuery = useDetalleDataset(usuario, dataset.id_muestra, admin, expanded, revision);
+  const detail = detailQuery.data;
+  const loading = detailQuery.isPending && expanded;
+  const error = detailQuery.error?.message;
+
+  const imagenes = detail?.analisis || [];
+  const completadas = imagenes.filter((item) => item.estado === "COMPLETADO").map((item) => item.id_analisis);
+
+  return (
+    <article className="border border-[var(--line-strong)] bg-[var(--paper)]">
+      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <p className="font-mono-sci text-[10px] uppercase tracking-[0.15em] text-[var(--ink-soft)]">
+            Dataset de análisis #{dataset.id_muestra} · {formatDate(dataset.fecha_registro, true)}
+          </p>
+          <h3 className="mt-2 break-words font-display text-xl text-[var(--ink)]">{dataset.codigo}</h3>
+          <p className="mt-1 text-sm text-[var(--ink-soft)]">{dataset.punto_monitoreo} · Colecta: {formatDate(dataset.fecha_colecta)}</p>
+          {admin && dataset.usuario && <p className="mt-1 text-xs text-[var(--petrol)]">
+            {dataset.usuario.nombre_completo} · @{dataset.usuario.username} · {dataset.usuario.email}
+          </p>}
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          <StatusBadge status={ESTADO_DATASET[dataset.estado] || dataset.estado} />
+          {dataset.total_imagenes > 0 && <span className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{dataset.estados.COMPLETADO}/{dataset.total_imagenes} completadas</span>}
+          <button type="button" onClick={() => setExpanded((open) => !open)} aria-expanded={expanded} className={btnGhost}>
+            {expanded ? "Ocultar imágenes" : `Ver ${dataset.total_imagenes} imágenes`}
+          </button>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-[var(--line)] px-5 py-3 font-mono-sci text-[11px] text-[var(--ink-soft)]">
+        <span>{dataset.total_imagenes} imágenes</span>
+        <span>{dataset.total_particulas} partículas</span>
+        {dataset.estados.EN_COLA + dataset.estados.EN_PROCESO > 0 && <span>{dataset.estados.EN_COLA + dataset.estados.EN_PROCESO} pendientes</span>}
+        {dataset.estados.ERROR > 0 && <span className="text-[var(--coral)]">{dataset.estados.ERROR} con error</span>}
+      </div>
+      {expanded && <div className="border-t border-[var(--line)] p-5">
+        {loading && <p role="status" className="text-xs text-[var(--ink-soft)]">Consultando imágenes de este dataset…</p>}
+        {error && <p role="alert" className="text-xs text-[var(--coral)]">{error}</p>}
+        {!loading && !error && imagenes.length === 0 && <p className="text-sm text-[var(--ink-soft)]">Aún no hay imágenes para esta muestra.</p>}
+        {!loading && imagenes.length > 0 && <>
+          <div className="mb-4 flex flex-wrap justify-between gap-3">
+            <p className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{imagenes.length} imágenes del dataset</p>
+            {!admin && onOpenGroup && completadas.length > 0 && <button type="button" className="text-xs text-[var(--petrol)] underline underline-offset-4" onClick={() => onOpenGroup(completadas)}>
+              Ver reporte consolidado ({completadas.length})
+            </button>}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{imagenes.map((imagen) => <div key={imagen.id_analisis}>
+            <VistaImagen key={`${imagen.id_analisis}:${imagen.ruta_imagen_original}:${imagen.ruta_imagen_segmentada}`} imagen={imagen} />
+            {!admin && onOpenAnalysis && imagen.estado === "COMPLETADO" && <button type="button" onClick={() => onOpenAnalysis(imagen.id_analisis)} className="mt-2 text-xs text-[var(--petrol)] underline underline-offset-4">Ver reporte de imagen</button>}
+          </div>)}</div>
+        </>}
+      </div>}
+    </article>
+  );
+}

@@ -63,6 +63,9 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
     let results: unknown;
     if (pathname.endsWith("/auth/perfil/")) {
       results = usuario;
+    } else if (pathname.endsWith("/datasets-analisis/") && request.method() === "GET") {
+      // El panel consulta resúmenes por dataset, no diez páginas de imágenes.
+      results = [];
     } else if (pathname.endsWith("/muestras/") && request.method() === "GET") {
       results = [];
     } else if (pathname.endsWith("/muestras/") && request.method() === "POST") {
@@ -91,7 +94,7 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
     await route.fulfill({ status, contentType: "application/json", body: JSON.stringify({ success: true, status, results, next: null }) });
   });
 
-  await page.goto("/");
+  await page.goto("/panel");
   await expect(page.getByText("Panel principal", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "+ Nueva muestra" }).first().click();
   await page.getByLabel("Código de muestra").fill("LOTE-QA");

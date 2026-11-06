@@ -4,13 +4,11 @@ import type { SampleData } from "../lib/workflow";
 import type { UploadedImage } from "./CargarImagenesPage";
 import type { AppView } from "../components/AppShell";
 import { ApiError, ejecutarAnalisis, seguirAnalisis, type Analisis } from "../lib/api";
+import { invalidarDatasetsAnalisis } from "../store/datasetsAnalisis";
+import { guardarProgresoLote, leerProgresoLote, type BatchResult } from "../lib/batchProgress";
 
 type ImgState = "pendiente" | "enviando" | "cola" | "procesando" | "completada" | "error";
-type ImageResult = {
-  state: ImgState;
-  analysis?: Analisis;
-  error?: string;
-};
+type ImageResult = BatchResult;
 
 const MAX_UPLOADS = 3;
 
@@ -39,9 +37,14 @@ type Props = {
 };
 
 export default function ProgresoPage({ sample, images, channel, onComplete, onNavigate }: Props) {
-  const [results, setResults] = useState<ImageResult[]>(() => images.map(() => ({ state: "pendiente" })));
+  const [results, setResults] = useState<ImageResult[]>(() =>
+    leerProgresoLote(sample.id_muestra || 0, images.map((item) => item.id)));
   const [running, setRunning] = useState(true);
   const controllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (sample.id_muestra) guardarProgresoLote(sample.id_muestra, images.map((item) => item.id), results);
+  }, [images, results, sample.id_muestra]);
 
   const updateResult = (index: number, next: ImageResult) => {
     setResults((current) => current.map((result, i) => (i === index ? next : result)));
@@ -94,12 +97,24 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
     const controller = new AbortController();
     controllerRef.current = controller;
     const run = async () => {
-      // Hasta tres cargas a la vez; el sondeo continúa mientras se envían las restantes.
+      // Reanudar tareas aceptadas en el backend sin crear un POST duplicado.
       const monitors: Promise<void>[] = [];
+      results.forEach((result, index) => {
+        if (result.analysis && (result.analysis.estado === "EN_COLA" || result.analysis.estado === "EN_PROCESO")) {
+          monitors.push(monitorImage(index, result.analysis, controller.signal));
+        } else if (result.state === "enviando" || ((result.state === "cola" || result.state === "procesando") && !result.analysis)) {
+          updateResult(index, {
+            state: "error",
+            error: "El envío fue interrumpido antes de confirmar el ID. Revisa Historial antes de reintentar para evitar duplicados.",
+          });
+        }
+      });
+      // Hasta tres archivos nunca enviados a la vez; el sondeo sigue en paralelo.
+      const pending = results.flatMap((result, index) => result.state === "pendiente" ? [index] : []);
       let nextIndex = 0;
-      const workers = Array.from({ length: Math.min(MAX_UPLOADS, images.length) }, async () => {
-        while (!controller.signal.aborted && nextIndex < images.length) {
-          const index = nextIndex++;
+      const workers = Array.from({ length: Math.min(MAX_UPLOADS, pending.length) }, async () => {
+        while (!controller.signal.aborted && nextIndex < pending.length) {
+          const index = pending[nextIndex++];
           const analysis = await submitImage(index, controller.signal);
           if (analysis && (analysis.estado === "EN_COLA" || analysis.estado === "EN_PROCESO")) {
             monitors.push(monitorImage(index, analysis, controller.signal));
@@ -107,8 +122,12 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         }
       });
       await Promise.all(workers);
+      if (!controller.signal.aborted) invalidarDatasetsAnalisis(sample.id_muestra);
       await Promise.all(monitors);
-      if (!controller.signal.aborted) setRunning(false);
+      if (!controller.signal.aborted) {
+        invalidarDatasetsAnalisis(sample.id_muestra);
+        setRunning(false);
+      }
     };
 
     // StrictMode monta/limpia el efecto dos veces en desarrollo. El timer evita subir dos veces.
@@ -139,7 +158,10 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         }
       }
     } finally {
-      if (!signal.aborted) setRunning(false);
+      if (!signal.aborted) {
+        invalidarDatasetsAnalisis(sample.id_muestra);
+        setRunning(false);
+      }
     }
   };
 

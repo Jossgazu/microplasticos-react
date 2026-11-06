@@ -30,6 +30,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
   const [modoImagen, setModoImagen] = useState<ModoImagen>("anotada");
+  const [erroresImagen, setErroresImagen] = useState<Record<number, { original?: boolean; anotada?: boolean }>>({});
   const [tamanoImagen, setTamanoImagen] = useState<{ ancho: number; alto: number } | null>(null);
   const [zoom, setZoom] = useState(false);
   const [escalaLog, setEscalaLog] = useState(true);
@@ -48,6 +49,8 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setTamanoImagen(null);
     setTipo("TODAS");
     setSoloRevision(false);
+    setErroresImagen({});
+    setModoImagen("anotada");
 
     if (!analysisIds.length) {
       setError("No se seleccionó ningún análisis.");
@@ -90,9 +93,14 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
   ), [particles, tipo, soloRevision]);
   const totalPages = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE));
   const rows = filtradas.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
-  const urlImagen = modoImagen === "original"
-    ? selected?.ruta_imagen_original || selected?.ruta_imagen_segmentada
-    : selected?.ruta_imagen_segmentada || selected?.ruta_imagen_original;
+  const erroresSeleccion = selected ? erroresImagen[selected.id_analisis] : undefined;
+  const anotadaDisponible = Boolean(selected?.ruta_imagen_segmentada && !erroresSeleccion?.anotada);
+  const originalDisponible = Boolean(selected?.ruta_imagen_original && !erroresSeleccion?.original);
+  const mostrandoAnotada = modoImagen === "anotada" && anotadaDisponible;
+  const urlImagen = mostrandoAnotada
+    ? selected?.ruta_imagen_segmentada
+    : originalDisponible ? selected?.ruta_imagen_original : anotadaDisponible ? selected?.ruta_imagen_segmentada : null;
+  const sinAnotacion = selected?.estado === "COMPLETADO" && !anotadaDisponible;
   const marcada = selected?.particulas.find((p) => p.id_particula === selectedParticle);
   const bbox = marcada?.bbox_xyxy;
   const bboxValida = bbox && bbox.length === 4 && bbox.every((valor) => Number.isFinite(valor)) &&
@@ -114,6 +122,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setSelectedImage(indice);
     setSelectedParticle(null);
     setTamanoImagen(null);
+    setModoImagen("anotada");
   }
 
   function irADeteccion(id: number, indice: number) {
@@ -152,9 +161,9 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="font-display text-2xl">Imagen analizada</h2>
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={!selected?.ruta_imagen_original} onClick={() => { setModoImagen("original"); setTamanoImagen(null); }}
+            <button type="button" disabled={!originalDisponible} onClick={() => { setModoImagen("original"); setTamanoImagen(null); }}
               aria-pressed={modoImagen === "original"} className={modoImagen === "original" ? "border border-[var(--petrol)] bg-[var(--petrol)] px-3 py-2 text-xs text-white" : "border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-40"}>Original</button>
-            <button type="button" disabled={!selected?.ruta_imagen_segmentada} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
+            <button type="button" disabled={!anotadaDisponible} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
               aria-pressed={modoImagen === "anotada"} className={modoImagen === "anotada" ? "border border-[var(--petrol)] bg-[var(--petrol)] px-3 py-2 text-xs text-white" : "border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-40"}>Detecciones</button>
             <button type="button" onClick={() => setZoom((z) => !z)} className="border border-[var(--line)] px-3 py-2 text-xs">{zoom ? "Ajustar" : "Ampliar"}</button>
           </div>
@@ -169,6 +178,17 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
                 alt={"Imagen del análisis " + selected.id_analisis}
                 className={zoom ? "block w-full" : "block max-h-[36rem] max-w-full object-contain"}
                 onLoad={(event) => setTamanoImagen({ ancho: event.currentTarget.naturalWidth, alto: event.currentTarget.naturalHeight })}
+                onError={() => {
+                  if (!selected) return;
+                  setTamanoImagen(null);
+                  setErroresImagen((current) => ({
+                    ...current,
+                    [selected.id_analisis]: {
+                      ...current[selected.id_analisis],
+                      [urlImagen === selected.ruta_imagen_segmentada ? "anotada" : "original"]: true,
+                    },
+                  }));
+                }}
               />
               {bboxValida && tamanoImagen && (
                 <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
@@ -180,6 +200,10 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
             </div>
           ) : <p className="px-4 py-16 text-sm">No hay imagen disponible.</p>}
         </div>
+        {sinAnotacion && <p role="status" className="mt-3 border-l-2 border-[var(--ochre)] pl-3 text-xs text-[var(--ink-soft)]">
+          La imagen #{selected.id_analisis} finalizó su análisis, pero su archivo anotado {erroresSeleccion?.anotada ? "no se pudo cargar" : "no fue incluido en la respuesta del servidor"}. Se muestra la original. Puedes revisar el resultado individual del lote en el historial.
+        </p>}
+        {erroresSeleccion?.original && !anotadaDisponible && <p role="alert" className="mt-3 text-xs text-[var(--coral)]">Tampoco fue posible cargar la imagen original. Comprueba el almacenamiento de archivos del servidor.</p>}
         {details.length > 1 && <div className="mt-4 flex flex-wrap gap-2">
           {details.map((detail, indice) =>
             <button key={detail.id_analisis} type="button" onClick={() => elegirImagen(indice)}
