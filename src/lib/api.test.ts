@@ -118,6 +118,27 @@ describe("cliente API", () => {
     expect(storage.size).toBe(0);
   });
 
+  it("descarga imagen anotada por proxy en ruta canónica sin duplicar api/v1", async () => {
+    guardarSesion({ access: "acceso-test", user });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("/api/v1/private-media/analisis/68/anotada/");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer acceso-test");
+      return new Response(new Blob(["imagen-test"], { type: "image/jpeg" }), {
+        status: 200,
+        headers: { "Content-Type": "image/jpeg" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const blob = await descargarImagenProtegida(
+      "https://microplasticos.duckdns.org/api/v1/private-media/analisis/68/anotada/",
+    );
+    expect(blob.type).toBe("image/jpeg");
+    const [url, config] = fetchMock.mock.calls[0];
+    expect(url).toBe("/api/v1/private-media/analisis/68/anotada/");
+    expect(String(url)).not.toContain("/api/v1/api/v1/");
+    expect(new Headers(config?.headers).get("Authorization")).toBe("Bearer acceso-test");
+  });
+
   it("acepta la respuesta HTTP 202 con identificador de tarea pendiente", async () => {
     const pending = { id_analisis: 23, id_tarea: "tarea-23", estado: "EN_COLA" } as Analisis;
     const fetchMock = vi.fn().mockResolvedValue(envelope(pending, 202));

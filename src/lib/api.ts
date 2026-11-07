@@ -1,20 +1,7 @@
 import { getAuthSession, setAuthSession } from "../store/authSession";
+import { construirUrlApi, normalizarBaseApi } from "./apiUrl";
 
-function normalizarApiUrl(value: string | undefined): string {
-  // En Netlify las solicitudes pasan por su proxy /api/ para que la cookie
-  // HttpOnly de refresh sea de primera parte, evitando bloqueos de terceros.
-  if (typeof window !== "undefined" && window.location?.hostname === "microplasticosveee.netlify.app") {
-    return "/api/v1";
-  }
-  const configurada = value?.trim().replace(/\/+$/, "") || "";
-  if (!configurada) return "/api/v1";
-  const url = configurada.startsWith("/") || /^https?:\/\//i.test(configurada)
-    ? configurada
-    : `https://${configurada}`;
-  return /\/api\/v1$/i.test(url) ? url : `${url}/api/v1`;
-}
-
-const API_URL = normalizarApiUrl(import.meta.env.VITE_API_URL);
+const API_URL = normalizarBaseApi(import.meta.env.VITE_API_URL);
 const STORAGE_KEY = "microplasticos.auth.v1";
 export const SESSION_EXPIRED_EVENT = "microplasticos:session-expired";
 
@@ -219,8 +206,7 @@ export function limpiarSesion(): void {
 }
 
 function buildUrl(path: string): string {
-  if (/^https?:\/\//.test(path)) return path;
-  return `${API_URL}/${path.replace(/^\/+/, "")}`;
+  return construirUrlApi(path, API_URL);
 }
 
 function mensajeDeError(payload: unknown, status: number): string {
@@ -427,12 +413,10 @@ function rutaPrivadaSegura(url: string, patron: RegExp): string {
   ) || absoluta.username || absoluta.password) {
     throw new ApiError("URL ajena a la API privada; solicitud rechazada.", 400);
   }
-  // Si Netlify proxifica /api, reescribimos las URL absolutas entregadas por
-  // Django para que la cookie de refresh siga en el mismo origen del navegador.
-  return origenPagina && API_URL.startsWith("/") &&
-    new URL(API_URL, origenPagina).origin === origenPagina
-    ? absoluta.pathname + absoluta.search
-    : absoluta.href;
+  // Una ruta canónica; construirUrlApi decide el origen configurado.
+  // Nunca extraer el host de una URL devuelta por el backend para usarlo
+  // como destino de una solicitud con JWT.
+  return absoluta.pathname;
 }
 
 export async function descargarImagenProtegida(url: string, signal?: AbortSignal): Promise<Blob> {
