@@ -424,7 +424,10 @@ export async function descargarImagenProtegida(url: string, signal?: AbortSignal
     url,
     /^\/api\/v1\/private-media\/analisis\/[1-9]\d*\/(?:original|anotada)\/$/,
   );
-  const response = await fetchApi(recurso, { signal, headers: { Accept: "image/*" } });
+  // DRF negocia la respuesta antes de que la vista entregue FileResponse.
+  // Accept: image/* puede devolver 406 aunque el archivo sea accesible.
+  // Aceptamos la respuesta y comprobamos Content-Type=image/* DESPUÉS.
+  const response = await fetchApi(recurso, { signal, headers: { Accept: "*/*" } });
   if (!response.ok) throw new ApiError("No tienes acceso a la imagen o el archivo no existe.", response.status);
   const tipo = response.headers.get("Content-Type") || "";
   if (!tipo.toLowerCase().startsWith("image/")) throw new ApiError("El servidor no devolvió un archivo de imagen.", 502);

@@ -123,6 +123,8 @@ describe("cliente API", () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe("/api/v1/private-media/analisis/68/anotada/");
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer acceso-test");
+      // Evita la negociación DRF que devolvía 406 por Accept: image/*.
+      expect(new Headers(init?.headers).get("Accept")).toBe("*/*");
       return new Response(new Blob(["imagen-test"], { type: "image/jpeg" }), {
         status: 200,
         headers: { "Content-Type": "image/jpeg" },
