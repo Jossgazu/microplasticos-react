@@ -11,6 +11,10 @@ node_modules
 dist
 dist-ssr
 *.local
+# Claves y configuracion privada de Vite/Netlify (nunca versionar).
+.env
+.env.*
+!.env.example
 
 # Editor directories and files
 .vscode/*

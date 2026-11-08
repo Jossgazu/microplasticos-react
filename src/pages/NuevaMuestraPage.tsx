@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { PageHeader, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
 import type { AppView } from "../components/AppShell";
 import { ApiError, actualizarMuestra, crearMuestra, obtenerMuestra } from "../lib/api";
@@ -6,6 +6,8 @@ import Stepper from "../components/Stepper";
 import { invalidarDatasetsAnalisis } from "../store/datasetsAnalisis";
 import type { SampleData } from "../lib/workflow";
 import { fechaHoyPeru, muestraAFormulario } from "../lib/workflowSession";
+
+const GoogleMapPicker = lazy(() => import("../components/GoogleMapPicker"));
 
 type Props = {
   sample: SampleData;
@@ -16,7 +18,14 @@ type Props = {
 export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props) {
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const [mapaAbierto, setMapaAbierto] = useState(false);
   const editVersion = useRef(0);
+  const sampleRef = useRef(sample);
+  const nombreMapaRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    sampleRef.current = sample;
+  }, [sample]);
 
   useEffect(() => {
     const id = sample.id_muestra;
@@ -36,12 +45,34 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
 
   const set = (key: keyof SampleData) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     editVersion.current += 1;
+    if (key === "punto") nombreMapaRef.current = null;
     onChange({ ...sample, [key]: event.target.value });
   };
 
   const ponerHoy = () => {
     editVersion.current += 1;
     onChange({ ...sample, fecha: fechaHoyPeru() });
+  };
+
+  const cambiarCoordenadas = (latitud: string, longitud: string) => {
+    editVersion.current += 1;
+    const nueva = { ...sampleRef.current, lat: latitud, lng: longitud };
+    sampleRef.current = nueva;
+    onChange(nueva);
+  };
+
+  const aplicarNombreMapa = (lugar: string, forzar = false) => {
+    const sugerido = lugar.trim().slice(0, 120);
+    const actual = sampleRef.current;
+    if (!sugerido) return;
+    // Nunca reemplazar escritura manual. Sí se puede actualizar una etiqueta
+    // que se originó automáticamente en una selección anterior del mapa.
+    if (!forzar && actual.punto.trim() && actual.punto !== nombreMapaRef.current) return;
+    nombreMapaRef.current = sugerido;
+    editVersion.current += 1;
+    const nueva = { ...actual, punto: sugerido };
+    sampleRef.current = nueva;
+    onChange(nueva);
   };
 
   const handleContinue = async (event: React.FormEvent) => {
@@ -113,7 +144,7 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
           </Field>
         </div>
         <div className="mt-6">
-          <Field label="Punto de monitoreo" required hint="Zonas de estudio: Carumas, Calacoa, San Cristóbal.">
+          <Field label="Punto de monitoreo" required hint="Puedes escribirlo o seleccionar un punto en el mapa. La dirección obtenida será aproximada.">
             <input
               value={sample.punto}
               onChange={set("punto")}
@@ -131,6 +162,33 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
           <Field label="Longitud">
             <input value={sample.lng} onChange={set("lng")} placeholder="-70.69" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
           </Field>
+        </div>
+        <div className="mt-4">
+          <button
+            type="button"
+            className={btnGhost}
+            aria-expanded={mapaAbierto}
+            aria-controls="selector-mapa-muestra"
+            disabled={saving}
+            onClick={() => setMapaAbierto((abierto) => !abierto)}
+          >
+            {mapaAbierto ? "Ocultar Google Maps" : "Seleccionar ubicación en Google Maps"}
+          </button>
+          {mapaAbierto && (
+            <div id="selector-mapa-muestra">
+              <Suspense fallback={<p role="status" className="mt-3 text-sm text-[var(--ink-soft)]">Preparando el selector de ubicación…</p>}>
+                <GoogleMapPicker
+                  latitude={sample.lat}
+                  longitude={sample.lng}
+                  place={sample.punto}
+                  disabled={saving}
+                  onCoordinatesChange={cambiarCoordenadas}
+                  onPlaceSuggested={(lugar) => aplicarNombreMapa(lugar)}
+                  onUseSuggestedPlace={(lugar) => aplicarNombreMapa(lugar, true)}
+                />
+              </Suspense>
+            </div>
+          )}
         </div>
         <div className="mt-6">
           <Field label="Observaciones">
