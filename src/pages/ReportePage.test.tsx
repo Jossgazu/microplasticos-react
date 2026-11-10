@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import ReportePage from "./ReportePage";
+import type { Analisis, Particula } from "../lib/api";
+
+const { obtener, exportar } = vi.hoisted(() => ({ obtener: vi.fn(), exportar: vi.fn() }));
+vi.mock("../lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/api")>()),
+  obtenerAnalisis: obtener, descargarResultadosCsv: exportar,
+}));
+vi.mock("../components/ReportCharts", () => ({
+  Dispersion: () => <div data-testid="dispersion">Gráfico de dispersión</div>,
+  Histograma: ({ label }: { label: string }) => <div data-testid="histograma">{label}</div>,
+}));
+vi.mock("../components/ImagenProtegida", () => ({
+  default: ({ src, alt, onLoad, onError }: {
+    src: string; alt: string;
+    onLoad?: (event: { currentTarget: { naturalWidth: number; naturalHeight: number } }) => void;
+    onError?: () => void;
+  }) => <div data-testid="imagen-mock">
+    <span>{alt} ({src})</span>
+    <button onClick={() => onLoad?.({ currentTarget: { naturalWidth: 900, naturalHeight: 600 } })}>Cargó imagen QA</button>
+    <button onClick={onError}>Error de imagen QA</button>
+  </div>,
+}));
+
+const baseParticle: Particula = {
+  id_particula: 5,
+  area_um2: "125.50", perimetro_um: "44.20", circularidad: "0.7200",
+  convexidad: "0.9100", clase_n1: "NO_DETERMINADO", confianza_n1: "0.95",
+  clase_n2: null, confianza_n2: null, clase_n3: "AZUL", confianza_n3: "0.80",
+  clase_n4: "FIBRA", confianza_n4: "0.35", bbox_xyxy: [10, 20, 45, 75],
+};
+
+function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
+  return {
+    id_analisis: id,
+    muestra: { id_muestra: 18, codigo: "QA-18", fecha_colecta: "2026-11-10", punto_monitoreo: "Moquegua" },
+    modelo_version: "bestv2-qa", id_tarea: null, fecha_analisis: "2026-11-10T13:00:00Z",
+    ruta_imagen_original: `/api/v1/private-media/analisis/${id}/original/`,
+    ruta_imagen_segmentada: particles.length ? `/api/v1/private-media/analisis/${id}/anotada/` : null,
+    canal_led: "BLANCO", tiempo_procesamiento_s: "2.10", estado: "COMPLETADO",
+    total_particulas: particles.length,
+    resumen: { total: particles.length, fibra: particles.length, fragmento: 0, confianza_media: particles.length ? 0.35 : 0 },
+    particulas: particles,
+  };
+}
+
+beforeEach(() => {
+  obtener.mockReset(); exportar.mockReset();
+  obtener.mockImplementation(async (id: number) => analysis(id));
+  exportar.mockResolvedValue(undefined);
+});
+
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+describe("reporte de análisis y exportación CP-08", () => {
+  it("informa falta de selección sin llamar a la API", async () => {
+    render(<ReportePage analysisIds={[]} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se seleccionó ningún análisis"));
+    expect(obtener).not.toHaveBeenCalled();
+  });
+
+  it("muestra la carga y luego resultados reales de la API", async () => {
+    render(<ReportePage analysisIds={[110]} />);
+    await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
+    expect(obtener).toHaveBeenCalledWith(110);
+    expect(screen.getByText("Distribución de confianza")).toBeTruthy();
+    expect(screen.getByText("Tipos detectados")).toBeTruthy();
+    expect(screen.getAllByTestId("histograma")).toHaveLength(2);
+    expect(screen.getByTestId("dispersion")).toBeTruthy();
+  });
+
+  it("exporta los IDs seleccionados y permite imprimir sin mostrar éxito anticipado", async () => {
+    const print = vi.fn();
+    vi.stubGlobal("print", print);
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
+    fireEvent.click(screen.getByRole("button", { name: "Imprimir / PDF" }));
+    expect(print).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it("identifica análisis sin detecciones y deshabilita vista anotada ausente", async () => {
+    obtener.mockResolvedValue(analysis(110, []));
+    render(<ReportePage analysisIds={[110]} />);
+    await waitFor(() => expect(screen.getByText("El análisis no registró detecciones.")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("no fue incluido");
+  });
+
+  it("reporta fallo de servicio sin fabricar métricas", async () => {
+    obtener.mockRejectedValue(new Error("sin conexión"));
+    render(<ReportePage analysisIds={[110]} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo cargar el reporte"));
+    expect(screen.queryByText("Distribución de confianza")).toBeNull();
+  });
+
+  it("permite filtrar y localizar una detección; cambia de imagen en consolidado", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }));
+    expect(screen.getByText(/Imagen del análisis 111/)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "#5" })[0]);
+    expect(scrollIntoView).toHaveBeenCalled();
+    expect(screen.getByText(/Selección: #5/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Confianza < 0,40"));
+    expect(screen.getByText(/2 detecciones · Página/)).toBeTruthy();
+  });
+});
