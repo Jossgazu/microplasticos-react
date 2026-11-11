@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { Globe2 } from "lucide-react";
 import { PageHeader, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
 import type { AppView } from "../components/AppShell";
 import { ApiError, actualizarMuestra, crearMuestra, obtenerMuestra } from "../lib/api";
@@ -117,7 +118,7 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
       <PageHeader
         eyebrow={sample.id_muestra ? "Editar muestra" : "Nueva muestra"}
         title="Paso 1 de 2:"
-        accent="datos de la muestra"
+        accent="datos por lote"
         description={sample.id_muestra
           ? "Puedes modificar los datos de esta muestra antes de continuar. Las imágenes seleccionadas se conservan."
           : "Registra la procedencia de la muestra antes de cargar las imágenes microscópicas."}
@@ -144,38 +145,33 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
           </Field>
         </div>
         <div className="mt-6">
-          <Field label="Punto de monitoreo" required hint="Puedes escribirlo o seleccionar un punto en el mapa. La dirección obtenida será aproximada.">
-            <input
-              value={sample.punto}
-              onChange={set("punto")}
-              placeholder="Ej.: Carumas"
-              className={inputCls}
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+            <div className="min-w-0 flex-1">
+              <Field label="Punto de monitoreo" required hint="Puedes escribirlo o seleccionar un punto en el mapa. La dirección obtenida será aproximada.">
+                <input
+                  value={sample.punto}
+                  onChange={set("punto")}
+                  placeholder="Ej.: Carumas"
+                  className={inputCls}
+                  disabled={saving}
+                  maxLength={120}
+                />
+              </Field>
+            </div>
+            <button
+              type="button"
+              className={`${btnGhost} inline-flex min-h-12 shrink-0 items-center justify-center gap-2 bg-transparent px-4 text-[var(--petrol)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--petrol)] focus-visible:ring-offset-2 sm:mt-5`}
+              aria-expanded={mapaAbierto}
+              aria-controls="selector-mapa-muestra"
               disabled={saving}
-              maxLength={120}
-            />
-          </Field>
-        </div>
-        <div className="mt-6 grid gap-6 sm:grid-cols-2">
-          <Field label="Latitud">
-            <input value={sample.lat} onChange={set("lat")} placeholder="-16.72" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
-          </Field>
-          <Field label="Longitud">
-            <input value={sample.lng} onChange={set("lng")} placeholder="-70.69" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
-          </Field>
-        </div>
-        <div className="mt-4">
-          <button
-            type="button"
-            className={btnGhost}
-            aria-expanded={mapaAbierto}
-            aria-controls="selector-mapa-muestra"
-            disabled={saving}
-            onClick={() => setMapaAbierto((abierto) => !abierto)}
-          >
-            {mapaAbierto ? "Ocultar Google Maps" : "Seleccionar ubicación en Google Maps"}
-          </button>
+              onClick={() => setMapaAbierto((abierto) => !abierto)}
+            >
+              <Globe2 size={19} strokeWidth={1.5} fill="none" aria-hidden="true" />
+              <span>{mapaAbierto ? "Ocultar Google Maps" : "Seleccionar ubicación en Google Maps"}</span>
+            </button>
+          </div>
           {mapaAbierto && (
-            <div id="selector-mapa-muestra">
+            <div id="selector-mapa-muestra" className="mt-4">
               <Suspense fallback={<p role="status" className="mt-3 text-sm text-[var(--ink-soft)]">Preparando el selector de ubicación…</p>}>
                 <GoogleMapPicker
                   latitude={sample.lat}
@@ -189,6 +185,14 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
               </Suspense>
             </div>
           )}
+        </div>
+        <div className="mt-6 grid gap-6 sm:grid-cols-2">
+          <Field label="Latitud">
+            <input value={sample.lat} onChange={set("lat")} placeholder="-16.72" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
+          </Field>
+          <Field label="Longitud">
+            <input value={sample.lng} onChange={set("lng")} placeholder="-70.69" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
+          </Field>
         </div>
         <div className="mt-6">
           <Field label="Observaciones">

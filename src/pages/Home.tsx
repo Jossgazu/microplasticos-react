@@ -261,7 +261,7 @@ export default function Home() {
         onComplete={openGroup} onNavigate={navigateTo} />}
       {view === "reporte" && <ReportePage analysisIds={analysisIds} />}
       {view === "historial" && <HistorialPage onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
-      {view === "datasets-analisis-admin" && <AdminDatasetsAnalisisPage />}
+      {view === "datasets-analisis-admin" && <AdminDatasetsAnalisisPage onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
       {view === "usuarios" && <UsuariosPage />}
       {view === "reentrenar" && <ReentrenarPage />}
     </Suspense>}

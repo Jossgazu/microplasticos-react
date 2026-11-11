@@ -61,7 +61,11 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
     const pathname = url.pathname;
     let status = 200;
     let results: unknown;
-    if (pathname.endsWith("/auth/perfil/")) {
+    if (pathname.endsWith("/auth/csrf/")) {
+      results = { csrfToken: "csrf-qa" };
+    } else if (pathname.endsWith("/auth/token/refresh/")) {
+      results = { access: "mock-access", user: usuario };
+    } else if (pathname.endsWith("/auth/perfil/")) {
       results = usuario;
     } else if (pathname.endsWith("/datasets-analisis/") && request.method() === "GET") {
       // El panel consulta resúmenes por dataset, no diez páginas de imágenes.
@@ -101,6 +105,8 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
   await page.getByLabel("Fecha de colecta").fill("2026-11-05");
   await page.getByLabel("Punto de monitoreo").fill("Laboratorio QA");
   await page.getByRole("button", { name: "Continuar a carga" }).click();
+  await expect(page.getByRole("heading", { name: /Paso 2 de 2: carga de datos por lote/i })).toBeVisible();
+  await expect(page.getByText("Canal LED de iluminación")).toHaveCount(0);
 
   await page.locator('input[type="file"]').setInputFiles([
     path.join(imageDirectory, "micrografia-le-c4.webp"),

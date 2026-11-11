@@ -89,15 +89,24 @@ async function prepararFormulario(page: Page, url = "/nueva-muestra") {
   return mutaciones;
 }
 
-test("sin clave de Google Maps hay aviso de respaldo y se pueden guardar coordenadas manualmente", async ({ page }) => {
+test("Google Maps está a la derecha del punto y se pueden guardar coordenadas manualmente sin abrirlo", async ({ page }) => {
   const peticionesExternas: string[] = [];
   page.on("request", (request) => {
     // No incluir ni mostrar parámetros del proveedor, especialmente claves.
     if (new URL(request.url()).hostname === "maps.googleapis.com") peticionesExternas.push("solicitud");
   });
   const mutaciones = await prepararFormulario(page);
-  await page.getByRole("button", { name: "Seleccionar ubicación en Google Maps" }).click();
-  await expect(page.getByText(/El mapa todavía no está configurado/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Paso 1 de 2: datos por lote/i })).toBeVisible();
+  const punto = await page.getByLabel("Punto de monitoreo").boundingBox();
+  const botonMapa = page.getByRole("button", { name: "Seleccionar ubicación en Google Maps" });
+  const boton = await botonMapa.boundingBox();
+  expect(punto).not.toBeNull();
+  expect(boton).not.toBeNull();
+  expect(boton!.x).toBeGreaterThanOrEqual(punto!.x + punto!.width - 1);
+  await expect(botonMapa.locator("svg")).toHaveAttribute("fill", "none");
+  // No abrir el mapa: la prueba del fallback sin clave depende del entorno
+  // y una .env.local con clave válida cargaría legítimamente el SDK real.
+  await expect(botonMapa).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByRole("region", { name: /Mapa de Google Maps/ })).toHaveCount(0);
   await page.getByLabel("Código de muestra").fill("MAPA-QA-1");
   await page.getByLabel("Punto de monitoreo").fill("Lugar escrito manualmente");

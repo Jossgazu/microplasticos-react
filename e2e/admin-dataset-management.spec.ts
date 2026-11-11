@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test";
 
+test.use({ channel: "chrome" });
+
 const administrador = {
   id_usuario: 1,
   username: "admin-pruebas",
@@ -67,7 +69,11 @@ async function montarAdmin(
     let status = 200;
     let results: unknown = [];
     let error: unknown;
-    if (url.pathname.endsWith("/auth/perfil/")) {
+    if (url.pathname.endsWith("/auth/csrf/")) {
+      results = { csrfToken: "csrf-test" };
+    } else if (url.pathname.endsWith("/auth/token/refresh/")) {
+      results = { access: "token-test", user: administrador };
+    } else if (url.pathname.endsWith("/auth/perfil/")) {
       results = administrador;
     } else if (isList && request.method() === "GET") {
       results = datasets;

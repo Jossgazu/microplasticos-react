@@ -178,7 +178,7 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
           </div>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{imagenes.map((imagen) => <div key={imagen.id_analisis}>
             <VistaImagen key={`${imagen.id_analisis}:${imagen.ruta_imagen_original}:${imagen.ruta_imagen_segmentada}`} imagen={imagen} />
-            {!admin && onOpenAnalysis && imagen.estado === "COMPLETADO" && <button type="button" onClick={() => onOpenAnalysis(imagen.id_analisis)} className="mt-2 text-xs text-[var(--petrol)] underline underline-offset-4">Ver reporte de imagen</button>}
+            {onOpenAnalysis && imagen.estado === "COMPLETADO" && <button type="button" onClick={() => onOpenAnalysis(imagen.id_analisis)} className="mt-2 text-xs text-[var(--petrol)] underline underline-offset-4">Ver reporte de imagen</button>}
           </div>)}</div>
         </>}
       </div>}

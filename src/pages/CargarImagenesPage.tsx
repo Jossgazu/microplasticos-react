@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { PageHeader, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
+import { PageHeader, btnPrimary, btnGhost } from "../components/app-ui";
 import Stepper from "../components/Stepper";
 import type { SampleData } from "../lib/workflow";
 import type { AppView } from "../components/AppShell";
@@ -22,18 +22,13 @@ type Props = {
 
 const MAX_FILES = 20;
 const MAX_MB = 10;
-const LED_CHANNELS = [
-  { value: "BLANCO", label: "Blanco (RGB)" },
-  { value: "AZUL_470", label: "Azul 470 nm" },
-  { value: "VERDE_530", label: "Verde 530 nm" },
-  { value: "ROJO_630", label: "Rojo 630 nm" },
-  { value: "UV_365", label: "UV 365 nm" },
-];
+// El backend mantiene este valor de compatibilidad; YOLO no utiliza canal_led
+// para la inferencia ni lo detecta a partir de la imagen.
+const CANAL_LED_PREDETERMINADO = "BLANCO";
 
 export default function CargarImagenesPage({ sample, images, onImagesChange, onNavigate, onStart }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [channel, setChannel] = useState("BLANCO");
   const [error, setError] = useState("");
 
   const addFiles = (files: FileList | File[]) => {
@@ -77,19 +72,15 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
 
   const startAnalysis = () => {
     if (!sample.id_muestra) {
-      setError("Primero registra los datos de la muestra.");
+      setError("Primero registra los datos por lote.");
       return;
     }
     if (images.length === 0) {
       setError("Carga al menos una imagen para iniciar el análisis.");
       return;
     }
-    if (!channel) {
-      setError("Selecciona el canal LED de iluminación utilizado.");
-      return;
-    }
     setError("");
-    onStart(channel);
+    onStart(CANAL_LED_PREDETERMINADO);
   };
 
   return (
@@ -97,7 +88,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
       <PageHeader
         eyebrow="Nueva muestra"
         title="Paso 2 de 2:"
-        accent="carga de imágenes"
+        accent="carga de datos por lote"
         description={`Muestra ${sample.codigo} · ${sample.punto}. Carga las microfotografías obtenidas del filtro.`}
       />
       <Stepper current={2} />
@@ -182,16 +173,6 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
           </ul>
         </div>
       )}
-
-      <div className="mt-8 max-w-sm">
-        <Field label="Canal LED de iluminación" required>
-          <select value={channel} onChange={(event) => setChannel(event.target.value)} className={`${inputCls} cursor-pointer`}>
-            {LED_CHANNELS.map((led) => (
-              <option key={led.value} value={led.value}>{led.label}</option>
-            ))}
-          </select>
-        </Field>
-      </div>
 
       {error && (
         <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{error}</p>

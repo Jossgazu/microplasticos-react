@@ -3,7 +3,7 @@ import { PageHeader, btnGhost } from "../components/app-ui";
 import { Dispersion, Histograma } from "../components/ReportCharts";
 import ImagenProtegida from "../components/ImagenProtegida";
 import { ApiError, descargarResultadosCsv, obtenerAnalisis, type Analisis } from "../lib/api";
-import { CHANNEL_LABELS, formatDate, titleCase } from "../lib/format";
+import { formatDate, titleCase } from "../lib/format";
 import {
   areasDetecciones, confianzaDetecciones, dispersionDetecciones, filasDeParticulas,
   histogramaAreas, histogramaConfianza, longitudCajaUm, mediana, numeroValido, UMBRAL_REVISION,
@@ -143,7 +143,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         eyebrow="Reporte de detecciones"
         title="Muestra"
         accent={first.muestra.codigo}
-        description={first.muestra.punto_monitoreo + " · " + details.length + " imagen(es) · " + first.modelo_version + " · " + (CHANNEL_LABELS[first.canal_led] || first.canal_led)}
+        description={first.muestra.punto_monitoreo + " · " + details.length + " imagen(es) · " + first.modelo_version}
         actions={<div className="flex flex-wrap gap-3">
           <button type="button" className={btnGhost} disabled={exporting} onClick={() => void exportarCsv()}>{exporting ? "Exportando…" : "Exportar CSV"}</button>
           <button type="button" className={btnGhost} onClick={() => window.print()}>Imprimir / PDF</button>

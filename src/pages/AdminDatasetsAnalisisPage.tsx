@@ -92,7 +92,12 @@ function mensajeErrorOperacion(reason: unknown, operacion: "editar" | "eliminar"
   return operacion === "editar" ? "No se pudieron guardar los cambios." : "No se pudo eliminar el dataset.";
 }
 
-export default function AdminDatasetsAnalisisPage() {
+type Props = {
+  onOpenAnalysis: (id: number) => void;
+  onOpenGroup: (ids: number[]) => void;
+};
+
+export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup }: Props) {
   const { user } = useAuth();
   const usuario = user?.rol === "ADMINISTRADOR" ? user.id_usuario : 0;
   const queryClient = useQueryClient();
@@ -236,7 +241,7 @@ export default function AdminDatasetsAnalisisPage() {
       {!loading && !pageData?.results.length && <p className="border border-[var(--line-strong)] p-8 text-center text-sm text-[var(--ink-soft)]">No se encontraron datasets.</p>}
       {pageData?.results.map((dataset) => (
         <div key={dataset.id_muestra} className="border border-[var(--line-strong)]">
-          <GrupoAnalisis dataset={dataset} admin />
+          <GrupoAnalisis dataset={dataset} admin onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />
           <div className="flex flex-wrap justify-end gap-3 border-t border-[var(--line)] bg-[var(--paper)] px-5 py-3">
             <button type="button" className={btnGhost} disabled={pendiente} onClick={() => abrirEdicion(dataset)} aria-label={`Editar dataset ${dataset.codigo}`}>Editar datos</button>
             <button type="button" className="min-h-11 border border-[var(--coral)] px-4 py-2 text-xs text-[var(--coral)] transition-colors hover:bg-[var(--coral)] hover:text-[var(--paper)] disabled:opacity-40"
