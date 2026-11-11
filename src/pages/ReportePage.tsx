@@ -220,10 +220,6 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
           </div>
         </div>
       </section>
-      <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
-        * Área de máscara para modelos de segmentación y área de caja para modelos de detección. La longitud corresponde al lado mayor de la caja, no a la trayectoria real de una fibra. Los valores en µm requieren calibración del microscopio. El RGB es el promedio de los píxeles segmentados cuando existe máscara; en modo detección incluye el fondo del rectángulo. La IA no determina el material plástico ni el tipo de polímero.
-      </p>
-
       <div className="mt-9 grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-2 xl:grid-cols-4">
         <Kpi destacado valor={numero.format(particles.length)} etiqueta="Detecciones" />
         <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" />

@@ -28,9 +28,9 @@ test("portada actualizada: marca, micrografías del proyecto y solo acceso/login
 
   await expect(page.getByRole("button", { name: /Historial de Análisis/i })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Reporte de Análisis/i })).toHaveCount(0);
-  await expect(page.getByText("Autores de la tesis")).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Josse Gallegos" })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Rodrigo Ayaque" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Autores", exact: true })).toBeVisible();
+  await expect(page.getByText("Josse Gallegos", { exact: true })).toBeVisible();
+  await expect(page.getByText("Rodrigo Ayaque", { exact: true })).toBeVisible();
   const paper = page.getByRole("link", { name: /Ver paper y póster de la investigación/i });
   await expect(paper).toHaveAttribute("href", "https://drive.google.com/drive/folders/1ay_jZZkixCH15xjAzI2iixyhb6B89F3c?usp=sharing");
   await expect(paper).toHaveAttribute("target", "_blank");

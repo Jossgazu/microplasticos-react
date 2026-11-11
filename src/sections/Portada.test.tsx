@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import Hero from "./Hero";
 import Pipeline from "./Pipeline";
 import Manifesto from "./Manifesto";
+import Authors from "./Authors";
 import Navbar from "../components/Navbar";
 import Footer from "./Footer";
 
@@ -32,5 +33,14 @@ describe("portada de investigación", () => {
     expect(html).toContain('target="_blank"');
     expect(html).not.toContain("Historial de Análisis");
     expect(html).not.toContain("Reporte de Análisis");
+  });
+
+  it("presenta a Rodrigo y Josse sin los antiguos avatares de iniciales ni descripciones", () => {
+    const html = renderToStaticMarkup(<Authors />);
+    expect(html).toContain("Rodrigo Ayaque");
+    expect(html).toContain("Josse Gallegos");
+    expect(html).not.toContain("Coautor del modelo");
+    expect(html).not.toContain(">JG<");
+    expect(html).not.toContain(">RA<");
   });
 });

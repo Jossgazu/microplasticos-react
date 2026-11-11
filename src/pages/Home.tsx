@@ -4,6 +4,7 @@ import Navbar from "../components/Navbar";
 import Hero from "../sections/Hero";
 import Manifesto from "../sections/Manifesto";
 import Pipeline from "../sections/Pipeline";
+import Authors from "../sections/Authors";
 import Footer from "../sections/Footer";
 import AppShell, { type AppView } from "../components/AppShell";
 import { EMPTY_SAMPLE, type SampleData } from "../lib/workflow";
@@ -225,6 +226,7 @@ export default function Home() {
         <Hero onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
         <Manifesto />
         <Pipeline />
+        <Authors />
       </main>
       <Footer onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
     </div>;
