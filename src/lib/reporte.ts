@@ -10,6 +10,24 @@ export function numeroValido(valor: string | number | null | undefined): number 
   return Number.isFinite(numero) ? numero : null;
 }
 
+/**
+ * Lado mayor de la caja de detección en µm (NO longitud de trayectoria de una fibra).
+ * El área persistida por YOLO es el área rectangular en píxeles por escala²,
+ * por lo que esta escala puede recuperarse sin asumir un µm/px global nuevo.
+ * Si faltan coordenadas o medición, no se inventa un valor.
+ */
+export function longitudCajaUm(particula: Pick<Particula, "area_um2" | "bbox_xyxy">): number | null {
+  const area = numeroValido(particula.area_um2);
+  const bbox = particula.bbox_xyxy;
+  if (area === null || area <= 0 || !bbox || bbox.length !== 4 || !bbox.every(Number.isFinite)) return null;
+  const anchoPx = bbox[2] - bbox[0];
+  const altoPx = bbox[3] - bbox[1];
+  if (anchoPx <= 0 || altoPx <= 0) return null;
+  const umPorPixelEstimado = Math.sqrt(area / (anchoPx * altoPx));
+  const longitud = Math.max(anchoPx, altoPx) * umPorPixelEstimado;
+  return Number.isFinite(longitud) && longitud > 0 ? longitud : null;
+}
+
 export function mediana(valores: number[]): number | null {
   const validos = valores.filter(Number.isFinite).sort((a, b) => a - b);
   if (!validos.length) return null;

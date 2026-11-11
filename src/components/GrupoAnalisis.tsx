@@ -9,13 +9,24 @@ import {
 import { formatDate, nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
 import { useDetalleDataset } from "../hooks/useDatasetQueries";
 import { DATASET_QUERY_KEY } from "../lib/queryClient";
-import { StatusBadge, btnGhost } from "./app-ui";
+import { StatusBadge } from "./app-ui";
 import ImagenProtegida from "./ImagenProtegida";
 
 const ESTADO_DATASET: Record<string, string> = {
   SIN_IMAGENES: "Sin imágenes", EN_COLA: "En cola", EN_PROCESO: "En proceso",
   COMPLETADO: "Completado", PARCIAL: "Parcial", ERROR: "Error",
 };
+
+// Acciones distinguibles del fondo claro, con foco de teclado y estado inactivo
+// visibles sin depender de la opacidad de un botón transparente.
+const accionDatasetBase =
+  "inline-flex min-h-11 w-full items-center justify-center rounded-sm border px-5 py-3 text-center font-mono-sci text-[11px] font-semibold uppercase tracking-[0.12em] transition-colors duration-150 sm:w-auto " +
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--petrol)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--paper)] " +
+  "disabled:cursor-not-allowed disabled:border-[var(--line)] disabled:bg-[var(--paper-soft)] disabled:text-[var(--ink-soft)] disabled:hover:bg-[var(--paper-soft)]";
+const accionImagenes =
+  `${accionDatasetBase} cursor-pointer border-[var(--ink)] bg-[var(--ink)] text-[var(--paper)] hover:border-[var(--petrol-deep)] hover:bg-[var(--petrol-deep)]`;
+const accionReporte =
+  `${accionDatasetBase} cursor-pointer border-[var(--petrol)] bg-[var(--petrol)] text-[var(--paper)] hover:border-[var(--petrol-deep)] hover:bg-[var(--petrol-deep)]`;
 
 function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
   const [falloAnotada, setFalloAnotada] = useState(false);
@@ -136,15 +147,17 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
             {dataset.usuario.nombre_completo} · @{dataset.usuario.username} · {dataset.usuario.email}
           </p>}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto sm:justify-end">
           <StatusBadge status={ESTADO_DATASET[dataset.estado] || dataset.estado} />
           {dataset.total_imagenes > 0 && <span className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{dataset.estados.COMPLETADO}/{dataset.total_imagenes} completadas</span>}
-          <button type="button" onClick={() => setExpanded((open) => !open)} aria-expanded={expanded} className={btnGhost}>
-            {expanded ? "Ocultar imágenes" : `Ver ${dataset.total_imagenes} imágenes`}
-          </button>
-          {onOpenGroup && <button type="button" className={btnGhost} onClick={() => void abrirReporte()} disabled={dataset.estados.COMPLETADO === 0 || abriendoReporte}>
-            {abriendoReporte ? "Abriendo reporte…" : "Ver reporte"}
-          </button>}
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+            <button type="button" onClick={() => setExpanded((open) => !open)} aria-expanded={expanded} className={accionImagenes}>
+              {expanded ? "Ocultar imágenes" : `Ver ${dataset.total_imagenes} imágenes`}
+            </button>
+            {onOpenGroup && <button type="button" className={accionReporte} onClick={() => void abrirReporte()} disabled={dataset.estados.COMPLETADO === 0 || abriendoReporte}>
+              {abriendoReporte ? "Abriendo reporte…" : "Ver reporte"}
+            </button>}
+          </div>
         </div>
       </div>
       {errorReporte && <p role="alert" className="px-5 pb-3 text-xs text-[var(--coral)]">{errorReporte}</p>}

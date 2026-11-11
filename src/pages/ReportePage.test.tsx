@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
+import { longitudCajaUm } from "../lib/reporte";
 
 const { obtener, exportar } = vi.hoisted(() => ({ obtener: vi.fn(), exportar: vi.fn() }));
 vi.mock("../lib/api", async (importOriginal) => ({
@@ -70,6 +71,25 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText("Tipos detectados")).toBeTruthy();
     expect(screen.getAllByTestId("histograma")).toHaveLength(2);
     expect(screen.getByTestId("dispersion")).toBeTruthy();
+  });
+
+  it("muestra primero la tabla con Forma y Longitud, sin columnas de circularidad ni confianza", async () => {
+    render(<ReportePage analysisIds={[110]} />);
+    const tituloTabla = await screen.findByRole("heading", { name: "Detalle de detecciones" });
+    const tituloImagen = screen.getByRole("heading", { name: "Imagen analizada" });
+    expect(tituloTabla.compareDocumentPosition(tituloImagen) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    expect(screen.getAllByRole("columnheader").map((cabecera) => cabecera.textContent)).toEqual([
+      "ID", "Imagen", "Forma", "Área de caja (µm²*)", "Longitud de caja (µm*)", "Color RGB aprox.",
+    ]);
+    expect(screen.queryByRole("columnheader", { name: /confianza|circularidad/i })).toBeNull();
+    const longitudAproximada = longitudCajaUm(baseParticle);
+    expect(longitudAproximada).not.toBeNull();
+    expect(screen.getByRole("row", { name: /#5/ }).textContent).toContain(
+      new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 }).format(longitudAproximada!),
+    );
+    expect(screen.getByLabelText("Forma")).toBeTruthy();
+    expect(screen.getByLabelText("Confianza < 0,40")).toBeTruthy();
   });
 
   it("exporta los IDs seleccionados y permite imprimir sin mostrar éxito anticipado", async () => {

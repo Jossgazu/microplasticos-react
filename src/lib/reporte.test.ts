@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Reporte } from "./api";
-import { combinarDistribuciones, promedioPonderado, mediana, histogramaConfianza, histogramaAreas, dispersionDetecciones, type ParticleRow } from "./reporte";
+import { combinarDistribuciones, promedioPonderado, mediana, histogramaConfianza, histogramaAreas, dispersionDetecciones, longitudCajaUm, type ParticleRow } from "./reporte";
 
 function reporte(id: number, total: number, area: number, fibras: number, fragmentos: number): Reporte {
   return {
@@ -71,5 +71,20 @@ describe("estadísticas de detecciones reales", () => {
   it("mantiene todas las detecciones en el histograma de áreas y la dispersión", () => {
     expect(histogramaAreas(particulas).reduce((total, item) => total + item.cantidad, 0)).toBe(3);
     expect(dispersionDetecciones(particulas)).toHaveLength(3);
+  });
+});
+
+describe("longitud aproximada de la caja de detección", () => {
+  it("convierte el lado más largo del bbox de píxeles a micrómetros usando el área persistida", () => {
+    // Caja de 10 × 20 px, área 800 µm² => escala 2 µm/px, longitud 40 µm.
+    expect(longitudCajaUm({ bbox_xyxy: [5, 10, 15, 30], area_um2: "800.00" })).toBeCloseTo(40);
+    expect(longitudCajaUm({ bbox_xyxy: [0, 0, 30, 10], area_um2: "300.00" })).toBeCloseTo(30);
+  });
+
+  it("muestra dato ausente si no hay medidas de caja válidas (no inventa la longitud)", () => {
+    expect(longitudCajaUm({ bbox_xyxy: null, area_um2: "100" })).toBeNull();
+    expect(longitudCajaUm({ bbox_xyxy: [1, 2, 1, 5], area_um2: "100" })).toBeNull();
+    expect(longitudCajaUm({ bbox_xyxy: [5, 6, 2, 8], area_um2: "100" })).toBeNull();
+    expect(longitudCajaUm({ bbox_xyxy: [1, 2, 4, 5], area_um2: "" })).toBeNull();
   });
 });

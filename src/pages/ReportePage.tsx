@@ -6,7 +6,7 @@ import { ApiError, descargarResultadosCsv, obtenerAnalisis, type Analisis } from
 import { CHANNEL_LABELS, formatDate, titleCase } from "../lib/format";
 import {
   areasDetecciones, confianzaDetecciones, dispersionDetecciones, filasDeParticulas,
-  histogramaAreas, histogramaConfianza, mediana, numeroValido, UMBRAL_REVISION,
+  histogramaAreas, histogramaConfianza, longitudCajaUm, mediana, numeroValido, UMBRAL_REVISION,
 } from "../lib/reporte";
 
 const PAGE_SIZE = 20;
@@ -151,7 +151,58 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
       />
       {error && <p role="alert" className="my-4 border-l-2 border-[var(--coral)] pl-3 text-sm">{error}</p>}
 
-      <div className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-2 xl:grid-cols-4">
+      <section className="mt-6 border border-[var(--line-strong)]">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] px-5 py-4">
+          <h2 className="font-display text-xl">Detalle de detecciones</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-xs">
+              Forma
+              <select className="border border-[var(--line)] bg-[var(--paper)] px-2 py-2" value={tipo}
+                onChange={(event) => { setTipo(event.target.value); setPage(0); }}>
+                <option value="TODAS">Todas</option>
+                {tipos.map((item) => <option key={item.clase} value={item.clase}>{titleCase(item.clase)}</option>)}
+              </select>
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <input type="checkbox" checked={soloRevision} onChange={(event) => { setSoloRevision(event.target.checked); setPage(0); }} />
+              Confianza &lt; 0,40
+            </label>
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[610px] border-collapse text-left">
+            <thead><tr className="border-b border-[var(--line)]">
+              {["ID", "Imagen", "Forma", "Área de caja (µm²*)", "Longitud de caja (µm*)", "Color RGB aprox."].map((heading) =>
+                <th key={heading} scope="col" className="px-4 py-3 font-mono-sci text-[10px] font-normal uppercase tracking-wider text-[var(--ink-soft)]">{heading}</th>
+              )}
+            </tr></thead>
+            <tbody>
+              {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-sm">Sin detecciones para estos filtros.</td></tr>}
+              {rows.map((particle) => <tr key={particle.id_analisis + "-" + particle.id_particula}
+                className="border-b border-[var(--line)]/60 last:border-0 hover:bg-[var(--paper-soft)]">
+                <td className="px-4 py-3"><button type="button" className="font-mono-sci text-xs text-[var(--petrol)] underline underline-offset-4" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button></td>
+                <td className="max-w-40 truncate px-4 py-3 text-xs" title={particle.imagen}>{particle.imagen}</td>
+                <td className="px-4 py-3 text-sm">{titleCase(particle.clase_n4)}</td>
+                <td className="px-4 py-3 font-mono-sci text-xs">{numeroValido(particle.area_um2) === null ? "—" : numero.format(Number(particle.area_um2))}</td>
+                <td className="px-4 py-3 font-mono-sci text-xs">{longitudCajaUm(particle) === null ? "—" : numero.format(longitudCajaUm(particle)!)}</td>
+                <td className="px-4 py-3 text-sm">{particle.clase_n3 ? titleCase(particle.clase_n3) : "—"}</td>
+              </tr>)}
+            </tbody>
+          </table>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] px-5 py-3">
+          <span className="font-mono-sci text-[10px]">{filtradas.length} detecciones · Página {page + 1} de {totalPages}</span>
+          <div className="flex gap-2">
+            <button type="button" disabled={page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-35">Anterior</button>
+            <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage((n) => Math.min(totalPages - 1, n + 1))} className="border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-35">Siguiente</button>
+          </div>
+        </div>
+      </section>
+      <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+        * Área y longitud aproximadas a partir de la caja rectangular. La longitud corresponde al lado mayor de la caja, no a la trayectoria real de una fibra. Los valores en µm requieren calibración del microscopio. La IA no determina el material plástico ni el tipo de polímero.
+      </p>
+
+      <div className="mt-9 grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-2 xl:grid-cols-4">
         <Kpi destacado valor={numero.format(particles.length)} etiqueta="Detecciones" />
         <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" />
         <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana de caja (µm²*)" />
@@ -267,58 +318,6 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         </>
       ) : <p className="mt-9 border border-[var(--line)] p-6 text-sm">El análisis no registró detecciones.</p>}
 
-      <p className="mt-5 text-xs leading-relaxed text-[var(--ink-soft)]">
-        * Área y circularidad aproximadas a partir de cajas rectangulares. Los valores en µm requieren calibración del microscopio. La IA no determina el material plástico ni el tipo de polímero.
-      </p>
-
-      <section className="mt-9 border border-[var(--line-strong)]">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] px-5 py-4">
-          <h2 className="font-display text-xl">Detalle de detecciones</h2>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs">
-              Tipo
-              <select className="border border-[var(--line)] bg-[var(--paper)] px-2 py-2" value={tipo}
-                onChange={(event) => { setTipo(event.target.value); setPage(0); }}>
-                <option value="TODAS">Todos</option>
-                {tipos.map((item) => <option key={item.clase} value={item.clase}>{titleCase(item.clase)}</option>)}
-              </select>
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <input type="checkbox" checked={soloRevision} onChange={(event) => { setSoloRevision(event.target.checked); setPage(0); }} />
-              Confianza &lt; 0,40
-            </label>
-          </div>
-        </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[650px] border-collapse text-left">
-            <thead><tr className="border-b border-[var(--line)]">
-              {["ID", "Imagen", "Tipo", "Área de caja (µm²*)", "Circularidad de caja", "Confianza", "Color RGB aprox."].map((heading) =>
-                <th key={heading} scope="col" className="px-4 py-3 font-mono-sci text-[10px] font-normal uppercase tracking-wider text-[var(--ink-soft)]">{heading}</th>
-              )}
-            </tr></thead>
-            <tbody>
-              {!rows.length && <tr><td colSpan={7} className="p-6 text-center text-sm">Sin detecciones para estos filtros.</td></tr>}
-              {rows.map((particle) => <tr key={particle.id_analisis + "-" + particle.id_particula}
-                className="border-b border-[var(--line)]/60 last:border-0 hover:bg-[var(--paper-soft)]">
-                <td className="px-4 py-3"><button type="button" className="font-mono-sci text-xs text-[var(--petrol)] underline underline-offset-4" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button></td>
-                <td className="max-w-40 truncate px-4 py-3 text-xs" title={particle.imagen}>{particle.imagen}</td>
-                <td className="px-4 py-3 text-sm">{titleCase(particle.clase_n4)}</td>
-                <td className="px-4 py-3 font-mono-sci text-xs">{numeroValido(particle.area_um2) === null ? "—" : numero.format(Number(particle.area_um2))}</td>
-                <td className="px-4 py-3 font-mono-sci text-xs">{numeroValido(particle.circularidad)?.toFixed(2) ?? "—"}</td>
-                <td className="px-4 py-3 font-mono-sci text-xs">{numeroValido(particle.confianza_n4)?.toFixed(2) ?? "—"}</td>
-                <td className="px-4 py-3 text-sm">{particle.clase_n3 ? titleCase(particle.clase_n3) : "—"}</td>
-              </tr>)}
-            </tbody>
-          </table>
-        </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] px-5 py-3">
-          <span className="font-mono-sci text-[10px]">{filtradas.length} detecciones · Página {page + 1} de {totalPages}</span>
-          <div className="flex gap-2">
-            <button type="button" disabled={page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-35">Anterior</button>
-            <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage((n) => Math.min(totalPages - 1, n + 1))} className="border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-35">Siguiente</button>
-          </div>
-        </div>
-      </section>
       <p className="mt-5 text-right font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]">
         Colecta: {formatDate(first.muestra.fecha_colecta)} · Análisis: {formatDate(first.fecha_analisis, true)}
       </p>

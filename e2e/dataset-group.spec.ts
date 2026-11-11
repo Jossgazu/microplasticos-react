@@ -1,4 +1,22 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type Route } from "@playwright/test";
+
+test.use({ channel: "chrome" });
+
+async function simularRestauracionSesion(route: Route): Promise<boolean> {
+  const pathname = new URL(route.request().url()).pathname;
+  const results = pathname.endsWith("/auth/csrf/")
+    ? { csrfToken: "csrf-qa" }
+    : pathname.endsWith("/auth/token/refresh/")
+      ? { access: "mock-access" }
+      : null;
+  if (!results) return false;
+  await route.fulfill({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({ success: true, status: 200, results }),
+  });
+  return true;
+}
 
 const usuario = {
   id_usuario: 101,
@@ -12,8 +30,34 @@ const usuario = {
   fecha_registro: "2026-11-06T10:00:00-05:00",
 };
 
-const tinySvg = (label: string) =>
-  `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><text x="5" y="35">${label}</text></svg>`)}`;
+const rutaImagenPrivada = (id: number, vista: "original" | "anotada") =>
+  `/api/v1/private-media/analisis/${id}/${vista}/`;
+
+// Las imágenes reales no son URLs públicas: fetchApi envía Bearer, recibe
+// image/* y el componente crea un blob: temporal para el elemento <img>.
+async function simularImagenPrivada(route: Route): Promise<boolean> {
+  const path = new URL(route.request().url()).pathname;
+  const match = path.match(/^\/api\/v1\/private-media\/analisis\/(\d+)\/(original|anotada)\/$/);
+  if (!match) return false;
+  expect(route.request().headers().authorization).toBe("Bearer mock-access");
+  const [, id, vista] = match;
+  await route.fulfill({
+    status: 200,
+    contentType: "image/svg+xml",
+    body: `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="80"><text x="5" y="35">${vista}-${id}</text></svg>`,
+  });
+  return true;
+}
+
+async function comprobarImagenPrivada(page: Page, alt: string, contenido: string) {
+  const imagen = page.getByRole("img", { name: alt, exact: true });
+  await expect(imagen).toHaveAttribute("src", /^blob:/);
+  await expect(imagen).toHaveJSProperty("naturalWidth", 120);
+  const svg = await imagen.evaluate(async (elemento: HTMLImageElement) =>
+    (await fetch(elemento.src)).text(),
+  );
+  expect(svg).toContain(contenido);
+}
 
 const imagenes = Array.from({ length: 20 }, (_, index) => {
   const id = index + 1;
@@ -28,8 +72,8 @@ const imagenes = Array.from({ length: 20 }, (_, index) => {
     tiempo_procesamiento_s: "4.0",
     error_procesamiento: "",
     total_particulas: id,
-    ruta_imagen_original: `${tinySvg(`original-${id}`)}#original-${id}`,
-    ruta_imagen_segmentada: `${tinySvg(`anotada-${id}`)}#anotada-${id}`,
+    ruta_imagen_original: rutaImagenPrivada(id, "original"),
+    ruta_imagen_segmentada: rutaImagenPrivada(id, "anotada"),
   };
 });
 
@@ -63,6 +107,8 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   }, usuario);
 
   await page.route("**/api/v1/**", async (route) => {
+    if (await simularImagenPrivada(route)) return;
+    if (await simularRestauracionSesion(route)) return;
     const request = route.request();
     const url = new URL(request.url());
     requests.push(`${request.method()} ${url.pathname}${url.search}`);
@@ -93,21 +139,26 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   await expect(page.getByText("Dataset de análisis #7", { exact: false })).toHaveCount(1);
   await expect(page.getByText("20 imágenes", { exact: true }).first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Ver reporte", exact: true })).toBeVisible();
+  const botonImagenes = page.getByRole("button", { name: "Ver 20 imágenes" });
+  const botonReporte = page.getByRole("button", { name: "Ver reporte", exact: true });
+  await expect(botonImagenes).toHaveCSS("background-color", "rgb(19, 29, 27)");
+  await expect(botonReporte).toHaveCSS("background-color", "rgb(12, 95, 84)");
+  await expect(botonImagenes).toHaveClass(/focus-visible:ring-2/);
+  await expect(botonReporte).toHaveClass(/focus-visible:ring-2/);
+  await botonReporte.hover();
+  await expect(botonReporte).toHaveCSS("background-color", "rgb(10, 63, 57)");
 
   await page.getByRole("button", { name: "Ver 20 imágenes" }).click();
   const fotos = page.locator('img[alt^="Resultado del análisis #"]');
   await expect(fotos).toHaveCount(20);
   for (let i = 1; i <= 20; i += 1) {
-    await expect(page.getByRole("img", { name: `Resultado del análisis #${i}`, exact: true }))
-      .toHaveAttribute("src", new RegExp(`#anotada-${i}$`));
+    await comprobarImagenPrivada(page, `Resultado del análisis #${i}`, `anotada-${i}`);
   }
   const toolbarPrimera = page.locator('[aria-label="Vista de imagen #1"]');
   await toolbarPrimera.getByRole("button", { name: "Original", exact: true }).click();
-  await expect(page.getByRole("img", { name: "Resultado del análisis #1", exact: true }))
-    .toHaveAttribute("src", /#original-1$/);
+  await comprobarImagenPrivada(page, "Resultado del análisis #1", "original-1");
   await toolbarPrimera.getByRole("button", { name: "Con detecciones" }).click();
-  await expect(page.getByRole("img", { name: "Resultado del análisis #1", exact: true }))
-    .toHaveAttribute("src", /#anotada-1$/);
+  await comprobarImagenPrivada(page, "Resultado del análisis #1", "anotada-1");
   await expect(page.locator("article").first().getByRole("link", { name: "Anotada", exact: true })).toHaveCount(0);
   await expect(page.locator("article").first().getByRole("link", { name: "Original", exact: true })).toHaveCount(0);
 
@@ -120,6 +171,53 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   expect(requests.filter((value) => /^GET \/api\/v1\/muestras\/\??/.test(value))).toHaveLength(0);
   expect(requests.filter((value) => value.includes("/datasets-analisis/7/"))).toHaveLength(1);
   expect(requests.filter((value) => value.includes("/datasets-analisis/") && !value.includes("/7/" )).length).toBeLessThanOrEqual(3);
+});
+
+test("acciones del dataset siguen legibles y separadas en móvil; el reporte sin completados está deshabilitado", async ({ page }) => {
+  await page.addInitScript((profile) => {
+    window.localStorage.setItem("microplasticos.auth.v1", JSON.stringify({
+      access: "mock-access", refresh: "mock-refresh", user: profile,
+    }));
+  }, usuario);
+  const sinCompletados = {
+    ...dataset,
+    total_imagenes: 1,
+    total_analisis: 1,
+    total_particulas: 0,
+    estado: "EN_COLA",
+    estados: { EN_COLA: 1, EN_PROCESO: 0, COMPLETADO: 0, ERROR: 0 },
+  };
+  await page.route("**/api/v1/**", async (route) => {
+    if (await simularImagenPrivada(route)) return;
+    if (await simularRestauracionSesion(route)) return;
+    const pathname = new URL(route.request().url()).pathname;
+    const results = pathname.endsWith("/auth/perfil/")
+      ? usuario
+      : pathname.endsWith("/datasets-analisis/7/")
+        ? { ...sinCompletados, analisis: [] }
+        : [sinCompletados];
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ success: true, status: 200, results, count: 1, next: null, previous: null }),
+    });
+  });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("/panel");
+  const botonImagenes = page.getByRole("button", { name: "Ver 1 imágenes" });
+  const botonReporte = page.getByRole("button", { name: "Ver reporte", exact: true });
+  await expect(botonImagenes).toBeVisible();
+  await expect(botonReporte).toBeDisabled();
+  await expect(botonReporte).toHaveCSS("background-color", "rgb(236, 232, 222)");
+  await expect(botonReporte).toHaveCSS("color", "rgb(70, 81, 77)");
+  const cajaImagenes = await botonImagenes.boundingBox();
+  const cajaReporte = await botonReporte.boundingBox();
+  expect(cajaImagenes).not.toBeNull();
+  expect(cajaReporte).not.toBeNull();
+  expect(cajaImagenes!.x).toBeGreaterThanOrEqual(0);
+  expect(cajaReporte!.y).toBeGreaterThan(cajaImagenes!.y + cajaImagenes!.height - 1);
+  expect(cajaImagenes!.width).toBeGreaterThan(250);
+  expect(cajaReporte!.width).toBeGreaterThan(250);
 });
 
 test("no presenta la original como una imagen anotada cuando la API repite la misma URL", async ({ page }) => {
@@ -141,6 +239,8 @@ test("no presenta la original como una imagen anotada cuando la API repite la mi
     ruta_imagen_segmentada: imagenes[0].ruta_imagen_original,
   };
   await page.route("**/api/v1/**", async (route) => {
+    if (await simularImagenPrivada(route)) return;
+    if (await simularRestauracionSesion(route)) return;
     const path = new URL(route.request().url()).pathname;
     const results = path.endsWith("/auth/perfil/")
       ? usuario
@@ -156,8 +256,7 @@ test("no presenta la original como una imagen anotada cuando la API repite la mi
   await page.getByRole("button", { name: "Ver 1 imágenes" }).click();
   await expect(page.getByRole("button", { name: "Con detecciones" })).toBeDisabled();
   await expect(page.getByText(/La API devolvió la misma ruta para ambas imágenes/)).toBeVisible();
-  await expect(page.getByRole("img", { name: "Resultado del análisis #1" }))
-    .toHaveAttribute("src", imagenes[0].ruta_imagen_original);
+  await comprobarImagenPrivada(page, "Resultado del análisis #1", "original-1");
 });
 
 test("análisis terminado con cero detecciones enseña la original y deshabilita la anotada", async ({ page }) => {
@@ -169,6 +268,8 @@ test("análisis terminado con cero detecciones enseña la original y deshabilita
   const agrupado = { ...dataset, total_imagenes: 1, total_analisis: 1, total_particulas: 0,
     estados: { EN_COLA: 0, EN_PROCESO: 0, COMPLETADO: 1, ERROR: 0 } };
   await page.route("**/api/v1/**", async (route) => {
+    if (await simularImagenPrivada(route)) return;
+    if (await simularRestauracionSesion(route)) return;
     const path = new URL(route.request().url()).pathname;
     const results = path.endsWith("/auth/perfil/") ? usuario
       : path.endsWith("/datasets-analisis/7/") ? { ...agrupado, analisis: [sinDetecciones] }
@@ -183,7 +284,7 @@ test("análisis terminado con cero detecciones enseña la original y deshabilita
   const toolbar = page.locator('[aria-label="Vista de imagen #1"]');
   await expect(toolbar.getByRole("button", { name: "Con detecciones" })).toBeDisabled();
   await expect(toolbar.getByRole("button", { name: "Original", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("img", { name: "Resultado del análisis #1" })).toHaveAttribute("src", sinDetecciones.ruta_imagen_original);
+  await comprobarImagenPrivada(page, "Resultado del análisis #1", "original-1");
   await expect(page.locator("strong").filter({ hasText: "0 detecciones" })).toBeVisible();
   await expect(page.getByText("Sin detecciones; vista original")).toBeVisible();
   await expect(page.getByRole("button", { name: "Ver reporte", exact: true })).toBeEnabled();
@@ -218,6 +319,8 @@ test("el administrador ve datasets de diferentes usuarios sin mezclarlos con los
   }, admin);
 
   await page.route("**/api/v1/**", async (route) => {
+    if (await simularImagenPrivada(route)) return;
+    if (await simularRestauracionSesion(route)) return;
     const url = new URL(route.request().url());
     urls.push(url.pathname);
     let results: unknown;
@@ -261,6 +364,8 @@ test("reporte consolidado muestra anotaciones correctas al cambiar entre las 20 
   }, usuario);
 
   await page.route("**/api/v1/**", async (route) => {
+    if (await simularImagenPrivada(route)) return;
+    if (await simularRestauracionSesion(route)) return;
     const path = new URL(route.request().url()).pathname;
     const match = path.match(/\/analisis\/(\d+)\/$/);
     let results: unknown;
@@ -299,14 +404,13 @@ test("reporte consolidado muestra anotaciones correctas al cambiar entre las 20 
   // Se abre directamente desde el encabezado, sin expandir primero las fotos.
   await page.getByRole("button", { name: "Ver reporte", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Imagen analizada" })).toBeVisible();
-  const foto = (id: number) => page.getByRole("img", { name: `Imagen del análisis ${id}`, exact: true });
-  await expect(foto(1)).toHaveAttribute("src", /#anotada-1$/);
+  await comprobarImagenPrivada(page, "Imagen del análisis 1", "anotada-1");
 
   // Cambiar a original en la primera foto no debe contagiar el modo a las siguientes.
   await page.getByRole("button", { name: "Original", exact: true }).click();
-  await expect(foto(1)).toHaveAttribute("src", /#original-1$/);
+  await comprobarImagenPrivada(page, "Imagen del análisis 1", "original-1");
   for (let id = 2; id <= 20; id += 1) {
     await page.getByRole("button", { name: `Imagen ${id} · 0 detecciones`, exact: true }).click();
-    await expect(foto(id)).toHaveAttribute("src", new RegExp(`#anotada-${id}$`));
+    await comprobarImagenPrivada(page, `Imagen del análisis ${id}`, `anotada-${id}`);
   }
 });
