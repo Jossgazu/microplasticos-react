@@ -100,7 +100,7 @@ export default function AppShell({ view, user, onNavigate, onLogout, children }:
               <span className={`block h-px w-5 bg-[var(--ink)] transition-transform duration-200 ${menuOpen ? "-translate-y-[3px] -rotate-45" : ""}`} />
             </button>
             <span className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink)] md:text-[11px]">
-              Sistema de monitoreo de microplásticos<span className="hidden text-[var(--ink-soft)] md:inline"> — Moquegua</span>
+              Sistema de monitoreo de microplásticos<span className="hidden text-[var(--ink-soft)] md:inline"> — microplastscan</span>
             </span>
           </div>
           <div className="flex items-center gap-2.5">

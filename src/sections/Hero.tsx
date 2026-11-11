@@ -30,6 +30,15 @@ export default function Hero({ onOpenAuth }: Props) {
                 className="inline-flex min-h-12 items-center justify-center rounded-sm border border-[var(--line-strong)] px-7 py-3 font-mono-sci text-[11px] uppercase tracking-[0.12em] transition-colors hover:bg-[var(--paper-soft)] focus-visible:outline-offset-4">
                 Registrarse
               </button>
+              <a
+                href="https://drive.google.com/drive/folders/1ay_jZZkixCH15xjAzI2iixyhb6B89F3c?usp=sharing"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-sm border border-[var(--petrol)] px-7 py-3 font-mono-sci text-[11px] uppercase tracking-[0.12em] text-[var(--petrol-deep)] transition-colors hover:bg-[var(--petrol)] hover:text-white focus-visible:outline-offset-4"
+                aria-label="Ver paper y póster de la investigación (abre Google Drive en otra pestaña)"
+              >
+                Paper y póster <span aria-hidden="true">↗</span>
+              </a>
             </div>
             <p className="mt-8 max-w-[50ch] border-l-2 border-[var(--ochre)] pl-4 text-xs leading-relaxed text-[var(--ink-soft)]">
               Herramienta de apoyo a la investigación. Las detecciones son indicios visuales y requieren interpretación científica.

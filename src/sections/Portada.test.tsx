@@ -19,13 +19,17 @@ describe("portada de investigación", () => {
     expect(html).toContain("cuando el modelo");
   });
 
-  it("la página pública muestra solo acceso y registro como acciones de navegación", () => {
+  it("la portada enlaza al paper y póster sin mostrar acciones de historial o reporte", () => {
     const html = renderToStaticMarkup(
       <><Navbar onOpenAuth={() => undefined} /><Hero onOpenAuth={() => undefined} /><Footer onOpenAuth={() => undefined} /></>,
     );
     expect(html).toContain("microplastscan");
     expect(html).toContain("Iniciar sesión");
     expect(html).toContain("Registrarse");
+    expect(html).toContain("Paper y póster");
+    expect(html).toContain("https://drive.google.com/drive/folders/1ay_jZZkixCH15xjAzI2iixyhb6B89F3c?usp=sharing");
+    expect(html).toContain('rel="noopener noreferrer"');
+    expect(html).toContain('target="_blank"');
     expect(html).not.toContain("Historial de Análisis");
     expect(html).not.toContain("Reporte de Análisis");
   });

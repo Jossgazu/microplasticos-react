@@ -28,6 +28,32 @@ test("portada actualizada: marca, micrografías del proyecto y solo acceso/login
 
   await expect(page.getByRole("button", { name: /Historial de Análisis/i })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Reporte de Análisis/i })).toHaveCount(0);
+  await expect(page.getByText("Autores de la tesis")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Josse Gallegos" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Rodrigo Ayaque" })).toHaveCount(0);
+  const paper = page.getByRole("link", { name: /Ver paper y póster de la investigación/i });
+  await expect(paper).toHaveAttribute("href", "https://drive.google.com/drive/folders/1ay_jZZkixCH15xjAzI2iixyhb6B89F3c?usp=sharing");
+  await expect(paper).toHaveAttribute("target", "_blank");
   await page.locator("section").first().getByRole("button", { name: /Iniciar sesión/i }).click();
   await expect(page.getByLabel("Correo", { exact: false })).toBeVisible();
+});
+
+test("login y registro usan microplastscan sin ayudas o recuperación no habilitada", async ({ page }) => {
+  await page.route("**/api/v1/auth/**", async (route) => {
+    await route.fulfill({
+      status: 401,
+      contentType: "application/json",
+      body: JSON.stringify({ success: false, error: "Sin sesión" }),
+    });
+  });
+  await page.goto("/login");
+  await expect(page.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  await expect(page.getByText("microplastscan", { exact: true })).toBeVisible();
+  await expect(page.getByText("Microplásticos.Lab")).toHaveCount(0);
+  await expect(page.getByText("Mínimo 8 caracteres; el backend valida también su seguridad.")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "¿Olvidaste tu contraseña?" })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Crear cuenta" }).click();
+  await expect(page.getByRole("heading", { name: "Crear cuenta" })).toBeVisible();
+  await expect(page.getByText("microplastscan", { exact: true })).toBeVisible();
+  await expect(page.getByText("Mínimo 8 caracteres; el backend valida también su seguridad.")).toHaveCount(0);
 });

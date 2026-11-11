@@ -18,7 +18,6 @@ export default function LoginPage({ initialMode, onSuccess, onBack, onModeChange
   const [mode, setMode] = useState<Mode>(initialMode);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [forgotOpen, setForgotOpen] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -66,7 +65,7 @@ export default function LoginPage({ initialMode, onSuccess, onBack, onModeChange
             <span className="block h-2 w-2 rounded-full bg-[var(--petrol)] transition-transform duration-300 group-hover:scale-150" />
           </span>
           <span className="font-mono-sci text-[11px] uppercase tracking-[0.22em]">
-            Microplásticos<span className="text-[var(--petrol)]">.</span>Lab
+            microplastscan
           </span>
         </button>
         <button
@@ -119,7 +118,7 @@ export default function LoginPage({ initialMode, onSuccess, onBack, onModeChange
                   name="name"
                   type="text"
                   autoComplete="name"
-                  placeholder="Ej. Josse Gallegos"
+                  placeholder="Ej. Nombre Apellido"
                   className={inputCls}
                   disabled={submitting}
                 />
@@ -138,7 +137,7 @@ export default function LoginPage({ initialMode, onSuccess, onBack, onModeChange
               </Field>
             </div>
             <div className="mt-5">
-              <Field label="Contraseña" required hint="Mínimo 8 caracteres; el backend valida también su seguridad.">
+              <Field label="Contraseña" required>
                 <input
                   name="password"
                   type="password"
@@ -163,24 +162,6 @@ export default function LoginPage({ initialMode, onSuccess, onBack, onModeChange
                   ? "Ingresar"
                   : "Registrar investigador"}
             </button>
-
-            {mode === "login" && (
-              <div className="mt-5 text-center">
-                <button
-                  type="button"
-                  onClick={() => setForgotOpen((open) => !open)}
-                  className="link-sweep cursor-pointer text-sm text-[var(--ink-soft)] hover:text-[var(--ink)]"
-                  aria-expanded={forgotOpen}
-                >
-                  ¿Olvidaste tu contraseña?
-                </button>
-                {forgotOpen && (
-                  <p className="mt-3 border border-[var(--line)] bg-[var(--paper-soft)] px-4 py-3 text-xs leading-relaxed text-[var(--ink-soft)]">
-                    La recuperación por correo no está habilitada. Contacta al administrador del sistema para restablecer tu contraseña.
-                  </p>
-                )}
-              </div>
-            )}
 
           </form>
         </div>
