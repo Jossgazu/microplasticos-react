@@ -99,6 +99,7 @@ const dataset = {
 
 test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen anotada", async ({ page }) => {
   const requests: string[] = [];
+  const hostOriginalDeDjango = "https://microplasticos.duckdns.org";
 
   await page.addInitScript((profile) => {
     window.localStorage.setItem("microplasticos.auth.v1", JSON.stringify({
@@ -107,6 +108,11 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   }, usuario);
 
   await page.route("**/api/v1/**", async (route) => {
+    if (new URL(route.request().url()).pathname.startsWith("/api/v1/private-media/")) {
+      // El backend devuelve URLs absolutas de DuckDNS, pero el navegador debe
+      // recuperar los bytes sólo a través del proxy del frontend.
+      expect(new URL(route.request().url()).origin).toBe("http://localhost:7100");
+    }
     if (await simularImagenPrivada(route)) return;
     if (await simularRestauracionSesion(route)) return;
     const request = route.request();
@@ -123,7 +129,14 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
       results = [dataset];
       count = 1;
     } else if (isDatasetDetail) {
-      results = { ...dataset, analisis: imagenes };
+      results = {
+        ...dataset,
+        analisis: imagenes.map((img) => ({
+          ...img,
+          ruta_imagen_original: hostOriginalDeDjango + img.ruta_imagen_original,
+          ruta_imagen_segmentada: hostOriginalDeDjango + img.ruta_imagen_segmentada,
+        })),
+      };
     } else {
       throw new Error(`El panel no debería solicitar ${request.method()} ${url.pathname}`);
     }

@@ -142,6 +142,41 @@ describe("cliente API", () => {
     expect(new Headers(config?.headers).get("Authorization")).toBe("Bearer acceso-test");
   });
 
+  it("acepta una URL privada absoluta de Django DuckDNS pero descarga solamente por el proxy", async () => {
+    guardarSesion({ access: "acceso-privado", user });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("/api/v1/private-media/analisis/74/original/");
+      expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer acceso-privado");
+      expect(init?.cache).toBe("no-store");
+      return new Response(new Blob(["imagen"], { type: "image/png" }), {
+        status: 200,
+        headers: { "Content-Type": "image/png" },
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const archivo = await descargarImagenProtegida(
+      "https://microplasticos.duckdns.org/api/v1/private-media/analisis/74/original/",
+    );
+    expect(archivo.type).toBe("image/png");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("no acepta hosts similares a DuckDNS ni rutas no privadas", async () => {
+    guardarSesion({ access: "acceso-privado", user });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    for (const url of [
+      "https://microplasticos.duckdns.org.evil.example/api/v1/private-media/analisis/74/original/",
+      "https://microplasticos.duckdns.org/media/analisis/originales/imagen.jpg",
+      "https://microplasticos.duckdns.org/api/v1/private-media/analisis/74/original/?x=1",
+      "http://microplasticos.duckdns.org/api/v1/private-media/analisis/74/original/",
+    ]) {
+      await expect(descargarImagenProtegida(url)).rejects.toMatchObject({ status: 400 });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("acepta la respuesta HTTP 202 con identificador de tarea pendiente", async () => {
     const pending = { id_analisis: 23, id_tarea: "tarea-23", estado: "EN_COLA" } as Analisis;
     const fetchMock = vi.fn().mockResolvedValue(envelope(pending, 202));

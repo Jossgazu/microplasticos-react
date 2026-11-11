@@ -403,14 +403,18 @@ export async function cerrarSesion(): Promise<void> {
 function rutaPrivadaSegura(url: string, patron: RegExp): string {
   const origenActual = typeof window === "undefined" ? "http://localhost" : window.location?.origin || "http://localhost";
   const absoluta = new URL(url, origenActual);
-  const hostBackend = new URL(API_URL, origenActual).origin;
-  const origenBackendConfigurado = new URL(API_URL, origenActual).origin;
-  const origenPagina = typeof window === "undefined" ? null : window.location?.origin || null;
-  if (!patron.test(absoluta.pathname) || (
-    absoluta.origin !== hostBackend &&
-    absoluta.origin !== origenBackendConfigurado &&
-    absoluta.origin !== origenPagina
-  ) || absoluta.username || absoluta.password) {
+  // Django sigue serializando URLs absolutas con su host de origen (DuckDNS),
+  // aunque React ahora use el proxy de Netlify del mismo origen. Aceptar ese
+  // origen SOLAMENTE como referencia a una ruta privada conocida; el fetch
+  // real nunca sale hacia DuckDNS con el JWT desde el navegador.
+  const origenApi = new URL(API_URL, origenActual).origin;
+  const origenBackend = "https://microplasticos.duckdns.org";
+  const origenPermitido = absoluta.origin === origenApi || absoluta.origin === origenBackend;
+  if (
+    !origenPermitido ||
+    !patron.test(absoluta.pathname) ||
+    absoluta.username || absoluta.password || absoluta.search || absoluta.hash
+  ) {
     throw new ApiError("URL ajena a la API privada; solicitud rechazada.", 400);
   }
   // Una ruta canónica; construirUrlApi decide el origen configurado.
@@ -427,7 +431,7 @@ export async function descargarImagenProtegida(url: string, signal?: AbortSignal
   // DRF negocia la respuesta antes de que la vista entregue FileResponse.
   // Accept: image/* puede devolver 406 aunque el archivo sea accesible.
   // Aceptamos la respuesta y comprobamos Content-Type=image/* DESPUÉS.
-  const response = await fetchApi(recurso, { signal, headers: { Accept: "*/*" } });
+  const response = await fetchApi(recurso, { signal, cache: "no-store", headers: { Accept: "*/*" } });
   if (!response.ok) throw new ApiError("No tienes acceso a la imagen o el archivo no existe.", response.status);
   const tipo = response.headers.get("Content-Type") || "";
   if (!tipo.toLowerCase().startsWith("image/")) throw new ApiError("El servidor no devolvió un archivo de imagen.", 502);
