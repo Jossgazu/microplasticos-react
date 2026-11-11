@@ -1,7 +1,7 @@
 import { getAuthSession, setAuthSession } from "../store/authSession";
 import { construirUrlApi, normalizarBaseApi } from "./apiUrl";
 
-const API_URL = normalizarBaseApi(import.meta.env.VITE_API_URL);
+export const API_URL = normalizarBaseApi(import.meta.env.VITE_API_URL);
 const STORAGE_KEY = "microplasticos.auth.v1";
 export const SESSION_EXPIRED_EVENT = "microplasticos:session-expired";
 

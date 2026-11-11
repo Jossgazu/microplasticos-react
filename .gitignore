@@ -30,3 +30,10 @@ dist-ssr
 artifacts/
 artifacts
 frontend/
+coverage/
+
+_redirects
+_headers
+
+scripts/
+tests/
