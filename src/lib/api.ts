@@ -59,6 +59,12 @@ export type Particula = {
   clase_n4: string;
   confianza_n4: string;
   bbox_xyxy: number[] | null;
+  /** Contorno [x, y] sobre la imagen original; NULL si el modelo sólo detecta cajas. */
+  segmentacion_xy?: [number, number][] | null;
+  /** RGB promedio de píxeles dentro de la máscara, o del recorte si detect. */
+  color_rgb?: [number, number, number] | null;
+  fuente_color?: "MASCARA" | "CAJA";
+  escala_um_por_pixel?: string | number | null;
 };
 
 export type Analisis = {

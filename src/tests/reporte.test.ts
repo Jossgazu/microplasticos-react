@@ -87,4 +87,11 @@ describe("longitud aproximada de la caja de detección", () => {
     expect(longitudCajaUm({ bbox_xyxy: [5, 6, 2, 8], area_um2: "100" })).toBeNull();
     expect(longitudCajaUm({ bbox_xyxy: [1, 2, 4, 5], area_um2: "" })).toBeNull();
   });
+
+  it("calcula longitud de caja con escala persistida aunque el área sea de la máscara", () => {
+    // La máscara ocupa 64 px, pero la caja mide 20 x 10 px; escala = 2 µm/px.
+    expect(longitudCajaUm({
+      bbox_xyxy: [0, 0, 20, 10], area_um2: "256", escala_um_por_pixel: "2.000000",
+    })).toBe(40);
+  });
 });

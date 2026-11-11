@@ -39,15 +39,15 @@ export function Histograma({
 
 export function Dispersion({ data, logaritmica }: { data: Detection[]; logaritmica: boolean }) {
   return (
-    <div role="img" aria-label="Área estimada de caja frente a puntuación de confianza de cada detección" className="h-72 w-full">
+    <div role="img" aria-label="Área estimada de máscara o caja frente a puntuación de confianza de cada detección" className="h-72 w-full">
       <ResponsiveContainer width="100%" height="100%">
         <ScatterChart margin={{ top: 15, right: 22, left: 0, bottom: 8 }}>
           <CartesianGrid stroke="rgba(19,29,27,.12)" />
           <XAxis
-            dataKey="area" name="Área de caja" type="number" scale={logaritmica ? "log" : "auto"}
+            dataKey="area" name="Área estimada" type="number" scale={logaritmica ? "log" : "auto"}
             domain={logaritmica ? ["dataMin", "dataMax"] : [0, "auto"]}
             tickFormatter={numberLabel} tick={{ fontSize: 11, fill: ink }}
-            label={{ value: "Área de caja (µm²*)", position: "insideBottom", offset: -5, fontSize: 11, fill: ink }}
+            label={{ value: "Área estimada (µm²*)", position: "insideBottom", offset: -5, fontSize: 11, fill: ink }}
             height={50}
           />
           <YAxis
@@ -63,7 +63,7 @@ export function Dispersion({ data, logaritmica }: { data: Detection[]; logaritmi
               return (
                 <div style={chartStyle} className="p-3 text-xs">
                   <p className="font-semibold">Detección #{dato.id} · {dato.clase.toLowerCase()}</p>
-                  <p>Área de caja: {numberLabel(dato.area)} µm²*</p>
+                  <p>Área estimada: {numberLabel(dato.area)} µm²*</p>
                   <p>Confianza: {dato.confianza.toFixed(2)}</p>
                   <p className="max-w-48 truncate">{dato.imagen}</p>
                 </div>

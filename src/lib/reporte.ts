@@ -16,14 +16,19 @@ export function numeroValido(valor: string | number | null | undefined): number 
  * por lo que esta escala puede recuperarse sin asumir un µm/px global nuevo.
  * Si faltan coordenadas o medición, no se inventa un valor.
  */
-export function longitudCajaUm(particula: Pick<Particula, "area_um2" | "bbox_xyxy">): number | null {
+export function longitudCajaUm(particula: Pick<Particula, "area_um2" | "bbox_xyxy" | "escala_um_por_pixel">): number | null {
   const area = numeroValido(particula.area_um2);
   const bbox = particula.bbox_xyxy;
   if (area === null || area <= 0 || !bbox || bbox.length !== 4 || !bbox.every(Number.isFinite)) return null;
   const anchoPx = bbox[2] - bbox[0];
   const altoPx = bbox[3] - bbox[1];
   if (anchoPx <= 0 || altoPx <= 0) return null;
-  const umPorPixelEstimado = Math.sqrt(area / (anchoPx * altoPx));
+  // Los análisis con máscara tienen área segmentada, NO área de caja.
+  // Usar la escala persistida evita inferirla erróneamente del área de máscara.
+  const escala = numeroValido(particula.escala_um_por_pixel);
+  const umPorPixelEstimado = escala && escala > 0
+    ? escala
+    : Math.sqrt(area / (anchoPx * altoPx));
   const longitud = Math.max(anchoPx, altoPx) * umPorPixelEstimado;
   return Number.isFinite(longitud) && longitud > 0 ? longitud : null;
 }

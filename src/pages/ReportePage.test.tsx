@@ -80,7 +80,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(tituloTabla.compareDocumentPosition(tituloImagen) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     expect(screen.getAllByRole("columnheader").map((cabecera) => cabecera.textContent)).toEqual([
-      "ID", "Imagen", "Forma", "Área de caja (µm²*)", "Longitud de caja (µm*)", "Color RGB aprox.",
+      "ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB",
     ]);
     expect(screen.queryByRole("columnheader", { name: /confianza|circularidad/i })).toBeNull();
     const longitudAproximada = longitudCajaUm(baseParticle);
@@ -131,5 +131,26 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText(/Selección: #5/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Confianza < 0,40"));
     expect(screen.getByText(/2 detecciones · Página/)).toBeTruthy();
+  });
+
+  it("muestra RGB de máscara y coordenadas sobre la imagen de la partícula seleccionada", async () => {
+    const segmentada: Particula = {
+      ...baseParticle,
+      color_rgb: [230, 20, 10],
+      fuente_color: "MASCARA",
+      escala_um_por_pixel: "2.000000",
+      segmentacion_xy: [[10, 20], [45, 20], [45, 75], [10, 75]],
+    };
+    obtener.mockResolvedValue(analysis(110, [segmentada]));
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+    render(<ReportePage analysisIds={[110]} />);
+
+    expect(await screen.findByText("RGB(230, 20, 10)")).toBeTruthy();
+    expect(screen.getAllByText("Máscara").length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole("button", { name: "#5" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    expect(screen.getByLabelText("Contorno de segmentación seleccionado")).toBeTruthy();
+    expect(screen.getByText(/Ver coordenadas de segmentación \(4 vértices/)).toBeTruthy();
+    expect(screen.getByText(/\[\[10,20\],\[45,20\]/)).toBeTruthy();
   });
 });

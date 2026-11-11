@@ -269,7 +269,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         </button>
       </div>
       <p className="mt-4 text-right text-xs italic text-[var(--ink-soft)]/80">
-        La imagen resultante contiene detecciones anotadas; el modelo no genera máscaras de segmentación.
+        El resultado incorpora contornos y RGB de partículas si el modelo activo admite segmentación. Los modelos de detección muestran únicamente cajas.
       </p>
     </div>
   );

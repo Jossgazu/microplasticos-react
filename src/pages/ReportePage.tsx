@@ -13,6 +13,20 @@ const PAGE_SIZE = 20;
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
 
+function rgbValido(rgb?: number[] | null): rgb is [number, number, number] {
+  return Boolean(rgb?.length === 3 && rgb.every((n) => Number.isInteger(n) && n >= 0 && n <= 255));
+}
+
+function ColorMedido({ rgb, mascara }: { rgb?: number[] | null; mascara?: boolean }) {
+  if (!rgbValido(rgb)) return <span className="text-[var(--ink-soft)]">RGB no disponible</span>;
+  const texto = `RGB(${rgb.join(", ")})`;
+  return <span className="inline-flex items-center gap-2" title={mascara ? "RGB medio de píxeles segmentados" : "RGB medio de la caja con fondo"}>
+    <span aria-hidden="true" className="inline-block h-5 w-5 shrink-0 rounded-sm border border-[var(--line-strong)]" style={{ backgroundColor: `rgb(${rgb.join(",")})` }} />
+    <span className="whitespace-nowrap font-mono-sci text-xs">{texto}</span>
+    <span className="text-[10px] text-[var(--ink-soft)]">{mascara ? "Máscara" : "Caja"}</span>
+  </span>;
+}
+
 function Kpi({ valor, etiqueta, destacado = false }: { valor: string; etiqueta: string; destacado?: boolean }) {
   return (
     <div className={destacado ? "bg-[var(--ink)] px-5 py-7 text-[var(--paper)]" : "bg-[var(--paper)] px-5 py-7"}>
@@ -106,6 +120,11 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
   const bbox = marcada?.bbox_xyxy;
   const bboxValida = bbox && bbox.length === 4 && bbox.every((valor) => Number.isFinite(valor)) &&
     bbox[2] > bbox[0] && bbox[3] > bbox[1];
+  const poligono = marcada?.segmentacion_xy;
+  const poligonoValido = Boolean(poligono && poligono.length >= 3 && poligono.every(
+    (p) => p.length === 2 && p.every((v) => Number.isFinite(v)),
+  ));
+  const tieneMascaras = particles.some((p) => p.fuente_color === "MASCARA" && p.segmentacion_xy?.length);
 
   async function exportarCsv() {
     setExporting(true);
@@ -172,7 +191,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         <div className="overflow-x-auto">
           <table className="w-full min-w-[610px] border-collapse text-left">
             <thead><tr className="border-b border-[var(--line)]">
-              {["ID", "Imagen", "Forma", "Área de caja (µm²*)", "Longitud de caja (µm*)", "Color RGB aprox."].map((heading) =>
+              {["ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB"].map((heading) =>
                 <th key={heading} scope="col" className="px-4 py-3 font-mono-sci text-[10px] font-normal uppercase tracking-wider text-[var(--ink-soft)]">{heading}</th>
               )}
             </tr></thead>
@@ -185,7 +204,10 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
                 <td className="px-4 py-3 text-sm">{titleCase(particle.clase_n4)}</td>
                 <td className="px-4 py-3 font-mono-sci text-xs">{numeroValido(particle.area_um2) === null ? "—" : numero.format(Number(particle.area_um2))}</td>
                 <td className="px-4 py-3 font-mono-sci text-xs">{longitudCajaUm(particle) === null ? "—" : numero.format(longitudCajaUm(particle)!)}</td>
-                <td className="px-4 py-3 text-sm">{particle.clase_n3 ? titleCase(particle.clase_n3) : "—"}</td>
+                <td className="px-4 py-3 text-sm"><div className="space-y-1">
+                  <ColorMedido rgb={particle.color_rgb} mascara={particle.fuente_color === "MASCARA"} />
+                  <span className="block text-[10px] text-[var(--ink-soft)]">{particle.clase_n3 ? titleCase(particle.clase_n3) : "—"}</span>
+                </div></td>
               </tr>)}
             </tbody>
           </table>
@@ -199,13 +221,13 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         </div>
       </section>
       <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
-        * Área y longitud aproximadas a partir de la caja rectangular. La longitud corresponde al lado mayor de la caja, no a la trayectoria real de una fibra. Los valores en µm requieren calibración del microscopio. La IA no determina el material plástico ni el tipo de polímero.
+        * Área de máscara para modelos de segmentación y área de caja para modelos de detección. La longitud corresponde al lado mayor de la caja, no a la trayectoria real de una fibra. Los valores en µm requieren calibración del microscopio. El RGB es el promedio de los píxeles segmentados cuando existe máscara; en modo detección incluye el fondo del rectángulo. La IA no determina el material plástico ni el tipo de polímero.
       </p>
 
       <div className="mt-9 grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-2 xl:grid-cols-4">
         <Kpi destacado valor={numero.format(particles.length)} etiqueta="Detecciones" />
         <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" />
-        <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana de caja (µm²*)" />
+        <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" />
         <Kpi valor={String(revision)} etiqueta="Con confianza inferior a 0,40" />
       </div>
 
@@ -242,7 +264,14 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
                   }));
                 }}
               />
-              {bboxValida && tamanoImagen && (
+              {poligonoValido && tamanoImagen ? (
+                <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Contorno de segmentación seleccionado">
+                  <polygon points={poligono!.map((p) => p.join(",")).join(" ")}
+                    stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)}
+                    strokeLinejoin="round" fill="#e9a51c" fillOpacity="0.20" />
+                </svg>
+              ) : bboxValida && tamanoImagen && (
                 <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
                   className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Detección seleccionada">
                   <rect x={bbox[0]} y={bbox[1]} width={bbox[2] - bbox[0]} height={bbox[3] - bbox[1]}
@@ -265,7 +294,15 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
             </button>
           )}
         </div>}
-        {marcada && <p className="mt-3 text-sm">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxValida ? " · Sin coordenadas guardadas" : ""}</p>}
+        {marcada && <div className="mt-3 space-y-2 text-sm">
+          <p>Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxValida ? " · Sin coordenadas guardadas" : ""}</p>
+          <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
+          {poligonoValido ? <details className="border border-[var(--line)] p-3">
+            <summary className="cursor-pointer font-medium">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
+            <p className="mt-2 text-xs text-[var(--ink-soft)]">Cada par es (x, y) en la imagen original, empezando en la esquina superior izquierda.</p>
+            <code className="mt-2 block max-h-40 overflow-auto break-all font-mono text-xs">{JSON.stringify(poligono)}</code>
+          </details> : <p className="text-xs text-[var(--ink-soft)]">Este análisis no incluye una máscara de segmentación. Se muestra la caja delimitadora.</p>}
+        </div>}
       </section>
 
       {particles.length > 0 ? (
@@ -278,7 +315,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
             </section>
             <section className="border border-[var(--line-strong)] p-5">
               <h2 className="font-display text-xl">Distribución de áreas</h2>
-              <p className="mt-1 text-xs text-[var(--ink-soft)]">Área de las cajas; intervalos calculados con las detecciones.</p>
+              <p className="mt-1 text-xs text-[var(--ink-soft)]">{tieneMascaras ? "Áreas segmentadas cuando hay máscara y áreas de caja en las demás detecciones." : "Área de las cajas; intervalos calculados con las detecciones."}</p>
               <Histograma data={areaBars} label="Distribución de áreas de cajas detectadas" color="#c08a3e" />
             </section>
           </div>
@@ -286,7 +323,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
           <section className="mt-5 border border-[var(--line-strong)] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="font-display text-xl">Área de caja frente a confianza</h2>
+                <h2 className="font-display text-xl">Área frente a confianza</h2>
                 <p className="mt-1 text-xs text-[var(--ink-soft)]">Cada punto es una detección del modelo.</p>
               </div>
               <label className="flex cursor-pointer items-center gap-2 text-xs">
@@ -308,11 +345,11 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
               </div>
             </div>
             <div className="border border-[var(--line-strong)] p-5">
-              <h2 className="font-display text-xl">Color medio del recorte</h2>
+              <h2 className="font-display text-xl">Colores de partículas</h2>
               <div className="mt-5 flex flex-wrap gap-2">
                 {colores.map((item) => <span key={item.clase} className="border border-[var(--line)] px-3 py-2 text-xs">{titleCase(item.clase)} · {item.cantidad}</span>)}
               </div>
-              <p className="mt-4 text-xs text-[var(--ink-soft)]">Estimación RGB que incluye el fondo dentro de la caja.</p>
+              <p className="mt-4 text-xs text-[var(--ink-soft)]">{tieneMascaras ? "Con máscara YOLO: promedio RGB de los píxeles de cada partícula, excluyendo el fondo." : "Sin máscaras: estimación RGB aproximada que puede incluir fondo dentro de la caja."}</p>
             </div>
           </section>
         </>

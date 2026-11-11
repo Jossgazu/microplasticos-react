@@ -116,6 +116,10 @@ test("administrador abre informe consolidado e individual de datasets de otros u
           clase_n4: "FIBRA",
           confianza_n4: "0.9500",
           bbox_xyxy: [0, 0, 10, 20],
+          segmentacion_xy: [[0, 0], [10, 0], [10, 20], [0, 20]],
+          color_rgb: [230, 20, 10],
+          fuente_color: "MASCARA",
+          escala_um_por_pixel: "1.000000",
         }],
       };
     }
@@ -136,6 +140,10 @@ test("administrador abre informe consolidado e individual de datasets de otros u
   await expect(page.getByRole("heading", { name: "Detalle de detecciones" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Longitud de caja (µm*)" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Imagen del análisis 91" })).toHaveAttribute("src", /^blob:/);
+  await expect(page.getByText("RGB(230, 20, 10)").first()).toBeVisible();
+  await page.getByRole("button", { name: "#910" }).click();
+  await expect(page.getByLabel("Contorno de segmentación seleccionado")).toBeVisible();
+  await expect(page.getByText(/Ver coordenadas de segmentación \(4 vértices/)).toBeVisible();
   expect(endpoints).toContain("/api/v1/analisis/91/");
   expect(endpoints).toContain("/api/v1/analisis/92/");
 
