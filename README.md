@@ -10,7 +10,7 @@ npm ci
 npm run dev
 ```
 
-La variable `VITE_API_URL` debe apuntar a la raíz versionada de la API; en local es `http://localhost:8000/api/v1`. El backend debe estar activo y permitir el origen `http://localhost:7100` mediante CORS.
+En desarrollo `VITE_API_URL` puede apuntar a `http://localhost:8000/api/v1` o al proxy local `/api/v1`. En producción Netlify usa siempre `/api/v1` del mismo origen mediante `netlify.toml` (sin cookies de terceros), incluso si el panel de Netlify conserva un valor antiguo de `VITE_API_URL`. No retirar el proxy de `/api/*` sin migrar también las cookies de autenticación. El backend debe estar activo y permitir los orígenes configurados mediante CSRF/CORS.
 
 ## Flujo disponible
 

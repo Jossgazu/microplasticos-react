@@ -24,6 +24,15 @@ export function normalizarBaseApi(value?: string): string {
   return /\/api\/v1$/i.test(origen) ? origen : `${origen}${API_PREFIX}`;
 }
 
+/**
+ * En producción el navegador utiliza el proxy /api de Netlify en su propio
+ * origen. Ignorar variables de entorno heredadas que apunten a DuckDNS evita
+ * cookies de terceros (CSRF y refresh) en Chrome y Edge.
+ */
+export function baseApiParaEntorno(value: string | undefined, production: boolean): string {
+  return normalizarBaseApi(production ? API_PREFIX : value);
+}
+
 export function construirUrlApi(path: string, base: string): string {
   const recurso = path.trim();
   if (!recurso || recurso.startsWith("//")) {

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { construirUrlApi, normalizarBaseApi } from "../lib/apiUrl";
-import {API_URL} from "../lib/api";
 
+const BACKEND_ORIGIN = "https://microplasticos.duckdns.org";
 
 describe("contrato único de rutas API", () => {
   it("admite /api/v1, origen backend y bases con prefijo explícito", () => {
     expect(normalizarBaseApi("/api/v1")).toBe("/api/v1");
     expect(normalizarBaseApi("/api/v1/")).toBe("/api/v1");
-    expect(normalizarBaseApi(`${API_URL}/api/v1`)).toBe(
-      `${API_URL}/api/v1`,
+    expect(normalizarBaseApi(`${BACKEND_ORIGIN}/api/v1`)).toBe(
+      `${BACKEND_ORIGIN}/api/v1`,
     );
     expect(normalizarBaseApi("http://localhost:8000")).toBe("http://localhost:8000/api/v1");
   });
@@ -26,12 +26,12 @@ describe("contrato único de rutas API", () => {
   });
 
   it("convierte URLs absolutas Django al mismo proxy Netlify sin duplicar prefijos", () => {
-    const url = `${API_URL}/api/v1/private-media/analisis/68/anotada/`;
+    const url = `${BACKEND_ORIGIN}/api/v1/private-media/analisis/68/anotada/`;
     expect(construirUrlApi(url, "/api/v1")).toBe(
       "/api/v1/private-media/analisis/68/anotada/",
     );
     expect(construirUrlApi(
-      `${API_URL}/api/v1/private-media/datasets/5/archivo/`,
+      `${BACKEND_ORIGIN}/api/v1/private-media/datasets/5/archivo/`,
       "/api/v1",
     )).toBe("/api/v1/private-media/datasets/5/archivo/");
     expect(construirUrlApi(url, "http://localhost:8000/api/v1")).toBe(
@@ -40,7 +40,7 @@ describe("contrato único de rutas API", () => {
   });
 
   it("mantiene querystrings en paginación y rechaza esquemas no HTTP", () => {
-    expect(construirUrlApi(`${API_URL}/api/v1/muestras/?page=2`, "/api/v1"))
+    expect(construirUrlApi(`${BACKEND_ORIGIN}/api/v1/muestras/?page=2`, "/api/v1"))
       .toBe("/api/v1/muestras/?page=2");
     expect(() => construirUrlApi("javascript:alert(1)", "/api/v1")).toThrow();
     expect(() => construirUrlApi("//evil.example/api/v1/admin/usuarios/", "/api/v1")).toThrow();
