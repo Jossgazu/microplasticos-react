@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
-import Navbar, { type ViewKey } from "../components/Navbar";
+import Navbar from "../components/Navbar";
 import Hero from "../sections/Hero";
 import Manifesto from "../sections/Manifesto";
 import Pipeline from "../sections/Pipeline";
@@ -221,17 +221,14 @@ export default function Home() {
 
   if (view === "home") {
     return <div className="min-h-[100dvh]">
-      <Navbar view="home" onNavigate={(next: ViewKey) => navigateTo(next)}
-        onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
+      <Navbar onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
       <main>
-        <Hero onExplore={() => document.getElementById("metodo")?.scrollIntoView({ behavior: "smooth" })}
-          onStart={() => navigateTo(user ? "nueva" : "login")} />
+        <Hero onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
         <Manifesto />
         <Pipeline />
         <Authors />
       </main>
-      <Footer onNavigate={(next: ViewKey) => navigateTo(next)}
-        onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
+      <Footer onOpenAuth={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
     </div>;
   }
 

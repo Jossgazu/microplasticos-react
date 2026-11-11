@@ -1,7 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { baseApiParaEntorno, construirUrlApi } from "./apiUrl";
+import { baseAnalisisParaEntorno, baseApiParaEntorno, construirUrlApi } from "./apiUrl";
 
 describe("selección del origen de API para autenticación", () => {
+  it("evita Netlify solo para subir y seguir análisis, sin trasladar el refresh fuera del origen", () => {
+    const auth = baseApiParaEntorno("https://otro-host.example/api/v1", true);
+    const analisis = baseAnalisisParaEntorno("https://otro-host.example/api/v1", true);
+    expect(auth).toBe("/api/v1");
+    expect(analisis).toBe("https://microplasticos.duckdns.org/api/v1");
+    expect(construirUrlApi("/analisis/", analisis)).toBe(
+      "https://microplasticos.duckdns.org/api/v1/analisis/",
+    );
+    expect(construirUrlApi("/analisis/147/", analisis)).toBe(
+      "https://microplasticos.duckdns.org/api/v1/analisis/147/",
+    );
+    expect(construirUrlApi("/auth/token/refresh/", auth)).toBe("/api/v1/auth/token/refresh/");
+  });
   it("usa el proxy del mismo origen en producción aunque Netlify conserve DuckDNS", () => {
     const api = baseApiParaEntorno("https://microplasticos.duckdns.org/api/v1", true);
     expect(api).toBe("/api/v1");

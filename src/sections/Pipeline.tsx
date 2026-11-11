@@ -1,23 +1,23 @@
 const STEPS = [
   {
     n: "01",
-    title: "Muestreo activo",
-    body: "Se recolectan muestras ambientales para su observación mediante microscopía.",
+    title: "Registrar la muestra",
+    body: "Se consignan fecha, punto de monitoreo y coordenadas de la muestra ambiental.",
   },
   {
     n: "02",
-    title: "Micrografía",
-    body: "Las imágenes microscópicas se preparan y cargan en la plataforma para su análisis.",
+    title: "Cargar las imágenes",
+    body: "Las micrografías se agrupan en un lote vinculado a la muestra para su procesamiento.",
   },
   {
     n: "03",
-    title: "Inferencia con YOLO11",
-    body: "El detector dibuja cajas para fibras y fragmentos y calcula una puntuación de confianza para cada una.",
+    title: "Procesar con YOLO",
+    body: "La inferencia busca fibras y fragmentos candidatos. Produce cajas y, si el modelo es de segmentación, contornos de las partículas.",
   },
   {
     n: "04",
-    title: "Revisión y exportación",
-    body: "El reporte permite comparar resultados, inspeccionar imágenes y exportar registros a CSV.",
+    title: "Revisar los hallazgos",
+    body: "El reporte presenta conteos, formas, estimaciones de tamaño y color, además de exportación de registros a CSV.",
   },
 ];
 
@@ -28,17 +28,16 @@ export default function Pipeline() {
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div>
             <p className="reveal font-mono-sci text-[10px] uppercase tracking-[0.24em] text-[var(--petrol)]">
-              Metodología
+              Flujo de trabajo
             </p>
             <h2 className="reveal font-display mt-4 text-[clamp(2rem,5vw,3.6rem)] leading-[1.05]">
-              Del filtro de aire
+              De una muestra
               <br />
-              al modelo.
+              a un reporte.
             </h2>
           </div>
           <p className="reveal max-w-[38ch] text-sm leading-relaxed text-[var(--ink-soft)]">
-            Un flujo de cuatro etapas que transforma microfotografías de
-            muestras ambientales en un conteo automatizado y verificable.
+            El proceso conecta la toma de muestras con una revisión visual y numérica de cada detección, sin perder la relación con sus imágenes.
           </p>
         </div>
 
@@ -64,16 +63,16 @@ export default function Pipeline() {
         <div aria-hidden="true" className="border-t border-[var(--line)]" />
 
         <div className="mt-16 grid gap-6 md:grid-cols-2">
-          <figure className="border border-[var(--line-strong)] p-3">
-            <img src="/images/micrografia-le-c4.webp" alt="Micrografía real de la muestra LE C4 del proyecto" loading="lazy" className="aspect-[5/3] w-full object-cover" />
-            <figcaption className="mt-3 flex justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Micrografía original</span><span>LE C4</span></figcaption>
+          <figure className="min-w-0 border border-[var(--line-strong)] bg-white p-3">
+            <img src="/images/campo-micrografico-2026.jpg" alt="Campo microscópico de una muestra del proyecto, sin anotaciones visibles del modelo" loading="lazy" className="aspect-[5/3] w-full object-cover object-center" width="1800" height="1350" />
+            <figcaption className="mt-3 flex flex-wrap justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Campo microscópico de referencia</span><span>Validación 2026</span></figcaption>
           </figure>
-          <figure className="border border-[var(--line-strong)] p-3">
-            <img src="/images/micrografia-lb-c6.webp" alt="Micrografía real de la muestra LB C6 del proyecto" loading="lazy" className="aspect-[5/3] w-full object-cover" />
-            <figcaption className="mt-3 flex justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Micrografía original</span><span>LB C6</span></figcaption>
+          <figure className="min-w-0 border border-[var(--line-strong)] bg-white p-3">
+            <img src="/images/analisis-fibra-2026.jpg" alt="Ejemplo reciente del resultado de inferencia, con una fibra candidata resaltada dentro de su caja" loading="lazy" className="aspect-[5/3] w-full object-cover object-[25%_center]" width="1800" height="1350" />
+            <figcaption className="mt-3 flex flex-wrap justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Resultado de detección</span><span>Validación 2026</span></figcaption>
           </figure>
         </div>
-        <p className="mt-3 text-xs text-[var(--ink-soft)]">Imágenes reales del repositorio de la investigación; no representan una predicción del modelo ni una clasificación confirmada de polímero.</p>
+        <p className="mt-3 max-w-[100ch] text-xs leading-relaxed text-[var(--ink-soft)]">Ejemplos visuales procedentes de pruebas del sistema. Los contornos aparecen únicamente cuando el modelo activo proporciona máscaras. Las detecciones no equivalen a identificación química de microplásticos.</p>
       </div>
     </section>
   );

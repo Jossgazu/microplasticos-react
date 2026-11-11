@@ -212,6 +212,25 @@ describe("cliente API", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("no considera fallido un análisis por un 504 transitorio al consultar su estado", async () => {
+    vi.useFakeTimers();
+    const pending = { id_analisis: 23, estado: "EN_COLA" } as Analisis;
+    const completed = { ...pending, estado: "COMPLETADO" } as Analisis;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("<html>Gateway Timeout</html>", { status: 504 }))
+      .mockResolvedValueOnce(envelope(pending))
+      .mockResolvedValueOnce(envelope(completed));
+    vi.stubGlobal("fetch", fetchMock);
+    const onUpdate = vi.fn();
+
+    const watching = seguirAnalisis(23, { intervaloMs: 100, maxConsultas: 4, onUpdate });
+    await vi.advanceTimersByTimeAsync(300);
+
+    await expect(watching).resolves.toEqual(completed);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
   it("detiene el sondeo al cancelar sin consultar de nuevo", async () => {
     vi.useFakeTimers();
     const controller = new AbortController();

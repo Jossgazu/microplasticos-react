@@ -1,7 +1,8 @@
 import { getAuthSession, setAuthSession } from "../store/authSession";
-import { baseApiParaEntorno, construirUrlApi } from "./apiUrl";
+import { baseAnalisisParaEntorno, baseApiParaEntorno, construirUrlApi } from "./apiUrl";
 
 export const API_URL = baseApiParaEntorno(import.meta.env.VITE_API_URL, import.meta.env.PROD);
+export const ANALISIS_API_URL = baseAnalisisParaEntorno(import.meta.env.VITE_API_URL, import.meta.env.PROD);
 const STORAGE_KEY = "microplasticos.auth.v1";
 export const SESSION_EXPIRED_EVENT = "microplasticos:session-expired";
 
@@ -183,7 +184,7 @@ type Envelope<T> = {
   previous?: string | null;
 };
 
-type RequestOptions = RequestInit & { auth?: boolean };
+type RequestOptions = RequestInit & { auth?: boolean; apiTarget?: "principal" | "analisis" };
 
 export class ApiError extends Error {
   status: number;
@@ -211,8 +212,8 @@ export function limpiarSesion(): void {
   if (typeof window !== "undefined") window.localStorage?.removeItem(STORAGE_KEY);
 }
 
-function buildUrl(path: string): string {
-  return construirUrlApi(path, API_URL);
+function buildUrl(path: string, base = API_URL): string {
+  return construirUrlApi(path, base);
 }
 
 function mensajeDeError(payload: unknown, status: number): string {
@@ -322,7 +323,8 @@ export function restaurarSesion(): Promise<Sesion | null> {
 }
 
 async function fetchApi(path: string, options: RequestOptions = {}, retry = true): Promise<Response> {
-  const { auth = true, headers: originalHeaders, ...init } = options;
+  const { auth = true, apiTarget = "principal", headers: originalHeaders, ...init } = options;
+  const directo = apiTarget === "analisis" && ANALISIS_API_URL !== API_URL;
   const headers = new Headers(originalHeaders);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -337,7 +339,13 @@ async function fetchApi(path: string, options: RequestOptions = {}, retry = true
 
   let response: Response;
   try {
-    response = await fetch(buildUrl(path), { credentials: "include", ...init, headers });
+    // No enviar las cookies de refresh/CSRF a otro origen. La API de análisis
+    // recibe el JWT existente en Authorization; su CORS permite el dominio web.
+    response = await fetch(buildUrl(path, directo ? ANALISIS_API_URL : API_URL), {
+      ...init,
+      credentials: directo ? "omit" : "include",
+      headers,
+    });
   } catch {
     if (init.signal?.aborted) throw new DOMException("Solicitud cancelada.", "AbortError");
     throw new ApiError("No se pudo conectar con el backend. Comprueba que esté activo.");
@@ -562,7 +570,7 @@ export function listarAnalisis(filters: { estado?: string; fecha_desde?: string;
 }
 
 export function obtenerAnalisis(id: number, signal?: AbortSignal): Promise<Analisis> {
-  return apiRequest<Analisis>(`/analisis/${id}/`, { signal });
+  return apiRequest<Analisis>(`/analisis/${id}/`, { signal, apiTarget: "analisis" });
 }
 
 export function obtenerReporte(id: number): Promise<Reporte> {
@@ -575,7 +583,7 @@ export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: stri
   body.append("canal_led", canalLed);
   body.append("imagen", imagen, imagen.name);
   // El backend puede responder 201 (inferencia inmediata) o 202 (tarea en cola).
-  return apiRequest<Analisis>("/analisis/", { method: "POST", body, signal });
+  return apiRequest<Analisis>("/analisis/", { method: "POST", body, signal, apiTarget: "analisis" });
 }
 
 function pausaCancelable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -605,9 +613,27 @@ export async function seguirAnalisis(
   const { signal, onUpdate, intervaloMs = 4000, maxConsultas = 450 } = options;
   if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El servidor no devolvió un ID de análisis válido.");
 
+  let fallosTemporales = 0;
   for (let intento = 0; intento < maxConsultas; intento += 1) {
     await pausaCancelable(intervaloMs, signal);
-    const analisis = await obtenerAnalisis(id, signal);
+    let analisis: Analisis;
+    try {
+      analisis = await obtenerAnalisis(id, signal);
+      fallosTemporales = 0;
+    } catch (reason) {
+      if (signal?.aborted) throw reason;
+      // Un error 5xx del proxy al consultar no implica que Celery haya
+      // fallado. Se puede repetir un GET sin riesgo de duplicar análisis.
+      if (reason instanceof ApiError && (reason.status === 0 || reason.status >= 500)) {
+        fallosTemporales += 1;
+        if (fallosTemporales < 5) continue;
+        throw new ApiError(
+          "No se puede consultar el estado del servidor. El análisis puede seguir en cola; reanuda la consulta sin volver a subir la imagen.",
+          reason.status,
+        );
+      }
+      throw reason;
+    }
     onUpdate?.(analisis);
     if (analisis.estado === "COMPLETADO" || analisis.estado === "ERROR") return analisis;
     if (analisis.estado !== "EN_COLA" && analisis.estado !== "EN_PROCESO") {

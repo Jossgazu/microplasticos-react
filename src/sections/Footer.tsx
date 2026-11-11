@@ -1,79 +1,37 @@
-import type { ViewKey } from "../components/Navbar";
-
 type Props = {
-  onNavigate: (view: ViewKey) => void;
   onOpenAuth: (mode: "login" | "register") => void;
 };
 
-export default function Footer({ onNavigate, onOpenAuth }: Props) {
+export default function Footer({ onOpenAuth }: Props) {
   return (
     <footer className="bg-[var(--ink)] text-[var(--paper)]">
-      <div className="mx-auto max-w-[1440px] px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-20 md:px-10 md:pt-28">
-        <div className="grid gap-14 md:grid-cols-[1.4fr_1fr_1fr]">
+      <div className="mx-auto max-w-[1440px] px-5 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-16 md:px-10 md:pt-24">
+        <div className="grid gap-12 border-b border-[var(--paper)]/20 pb-16 md:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <div>
-            <p className="font-display text-[clamp(2.2rem,5vw,4.2rem)] leading-[0.95]">
-              Microplásticos<span className="text-[var(--petrol)]">.</span>Lab
+            <p className="font-display break-words text-[clamp(2.2rem,5vw,4rem)] leading-[1] tracking-[-0.04em]">
+              microplastscan<span className="text-[#87c3b0]">.online</span>
             </p>
-            <p className="mt-6 max-w-[40ch] text-sm leading-relaxed text-[var(--paper)]/60">
-              Tesis sobre la caracterización de microplásticos mediante
-              análisis de imágenes para el entrenamiento de un modelo propio
-              de detección.
+            <p className="mt-6 max-w-[47ch] text-sm leading-relaxed text-[var(--paper)]/75">
+              Investigación sobre microplásticos aerotransportados con análisis de micrografías, visión computacional y reportes revisables. Desarrollado como parte de un proyecto académico en Perú.
             </p>
           </div>
-          <nav aria-label="Plataforma">
-            <p className="font-mono-sci text-[10px] uppercase tracking-[0.24em] text-[var(--paper)]/45">
-              Plataforma
-            </p>
-            <ul className="mt-5 space-y-3">
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigate("historial")}
-                  className="link-sweep min-h-11 cursor-pointer text-sm text-[var(--paper)]/85 hover:text-[var(--paper)] md:min-h-0"
-                >
-                  Historial de Análisis
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onNavigate("reporte")}
-                  className="link-sweep min-h-11 cursor-pointer text-sm text-[var(--paper)]/85 hover:text-[var(--paper)] md:min-h-0"
-                >
-                  Reporte de Análisis
-                </button>
-              </li>
-            </ul>
-          </nav>
-          <nav aria-label="Cuenta">
-            <p className="font-mono-sci text-[10px] uppercase tracking-[0.24em] text-[var(--paper)]/45">
-              Cuenta
-            </p>
-            <ul className="mt-5 space-y-3">
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth("login")}
-                  className="link-sweep min-h-11 cursor-pointer text-sm text-[var(--paper)]/85 hover:text-[var(--paper)] md:min-h-0"
-                >
-                  Iniciar sesión
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenAuth("register")}
-                  className="link-sweep min-h-11 cursor-pointer text-sm text-[var(--paper)]/85 hover:text-[var(--paper)] md:min-h-0"
-                >
-                  Registrarse
-                </button>
-              </li>
-            </ul>
+          <nav aria-label="Acceso a la plataforma" className="md:justify-self-end">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--paper)]/60">Accede al sistema</p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <button type="button" onClick={() => onOpenAuth("login")}
+                className="min-h-12 rounded-sm border border-[var(--paper)]/60 px-5 py-3 font-mono-sci text-[11px] uppercase tracking-[0.08em] text-[var(--paper)] transition-colors hover:bg-[var(--paper)]/10">
+                Iniciar sesión
+              </button>
+              <button type="button" onClick={() => onOpenAuth("register")}
+                className="min-h-12 rounded-sm bg-[var(--paper)] px-5 py-3 font-mono-sci text-[11px] uppercase tracking-[0.08em] text-[var(--ink)] transition-colors hover:bg-[#d1e7df]">
+                Registrarse
+              </button>
+            </div>
           </nav>
         </div>
-        <div className="mt-16 flex flex-col gap-3 border-t border-[var(--paper)]/15 pt-6 font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--paper)]/45 sm:flex-row sm:items-center sm:justify-between">
-          <p>© 2026 · Josse Gallegos & Rodrigo Ayaque</p>
-          <p>Tesis · Detección de microplásticos</p>
+        <div className="flex flex-col gap-3 pt-6 font-mono-sci text-[10px] uppercase tracking-[0.15em] text-[var(--paper)]/60 sm:flex-row sm:items-center sm:justify-between">
+          <p>© 2026 · Josse Gallegos y Rodrigo Ayaque</p>
+          <p>Proyecto de investigación · Perú</p>
         </div>
       </div>
     </footer>

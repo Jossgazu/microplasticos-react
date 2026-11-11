@@ -5,6 +5,8 @@ export type BatchResult = {
   state: "pendiente" | "enviando" | "cola" | "procesando" | "completada" | "error";
   analysis?: Analisis;
   error?: string;
+  /** Un 5xx/timeout al subir no garantiza que el servidor no guardara la imagen. */
+  requiresReview?: boolean;
 };
 
 type StoredBatch = {

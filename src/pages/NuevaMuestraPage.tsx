@@ -145,8 +145,8 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
           </Field>
         </div>
         <div className="mt-6">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
-            <div className="min-w-0 flex-1">
+          <div className="grid gap-4 sm:grid-cols-2 sm:items-start sm:gap-6">
+            <div className="min-w-0">
               <Field label="Punto de monitoreo" required hint="Puedes escribirlo o seleccionar un punto en el mapa. La dirección obtenida será aproximada.">
                 <input
                   value={sample.punto}
@@ -158,17 +158,25 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
                 />
               </Field>
             </div>
-            <button
-              type="button"
-              className={`${btnGhost} inline-flex min-h-12 shrink-0 items-center justify-center gap-2 bg-transparent px-4 text-[var(--petrol)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--petrol)] focus-visible:ring-offset-2 sm:mt-5`}
-              aria-expanded={mapaAbierto}
-              aria-controls="selector-mapa-muestra"
-              disabled={saving}
-              onClick={() => setMapaAbierto((abierto) => !abierto)}
-            >
-              <Globe2 size={19} strokeWidth={1.5} fill="none" aria-hidden="true" />
-              <span>{mapaAbierto ? "Ocultar Google Maps" : "Seleccionar ubicación en Google Maps"}</span>
-            </button>
+            <div className="min-w-0">
+              <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">
+                Ubicación en el mapa <span className="normal-case tracking-normal">(opcional)</span>
+              </p>
+              <button
+                type="button"
+                className={`${btnGhost} mt-2 flex min-h-[50px] w-full items-center justify-center gap-2 px-3 py-3 text-[var(--petrol)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--petrol)] focus-visible:ring-offset-2`}
+                aria-expanded={mapaAbierto}
+                aria-controls="selector-mapa-muestra"
+                disabled={saving}
+                onClick={() => setMapaAbierto((abierto) => !abierto)}
+              >
+                <Globe2 size={19} strokeWidth={1.5} fill="none" aria-hidden="true" className="shrink-0" />
+                <span>{mapaAbierto ? "Ocultar Google Maps" : "Seleccionar ubicación en Google Maps"}</span>
+              </button>
+              <p className="mt-1.5 text-xs text-[var(--ink-soft)]/80">
+                Elige un punto para completar latitud, longitud y sugerir una dirección aproximada.
+              </p>
+            </div>
           </div>
           {mapaAbierto && (
             <div id="selector-mapa-muestra" className="mt-4">

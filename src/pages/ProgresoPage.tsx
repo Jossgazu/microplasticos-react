@@ -6,11 +6,14 @@ import type { AppView } from "../components/AppShell";
 import { ApiError, ejecutarAnalisis, seguirAnalisis, type Analisis } from "../lib/api";
 import { invalidarDatasetsAnalisis } from "../store/datasetsAnalisis";
 import { guardarProgresoLote, leerProgresoLote, type BatchResult } from "../lib/batchProgress";
+import { envioSinConfirmacion } from "../lib/uploadReliability";
 
 type ImgState = "pendiente" | "enviando" | "cola" | "procesando" | "completada" | "error";
 type ImageResult = BatchResult;
 
-const MAX_UPLOADS = 3;
+// El VPS comparte Gunicorn, Redis y un worker YOLO de una tarea a la vez.
+// Envíos simultáneos de imágenes grandes favorecen 504 y saturación de proxy.
+const MAX_UPLOADS = 1;
 
 function estadoDeAnalisis(analysis: Analisis): ImgState {
   switch (analysis.estado) {
@@ -88,7 +91,16 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
       updateFromServer(index, analysis);
       return analysis;
     } catch (reason) {
-      if (!signal.aborted) updateResult(index, { state: "error", error: mensajeDeFallo(reason) });
+      if (!signal.aborted) {
+        const needsReview = envioSinConfirmacion(reason);
+        updateResult(index, {
+          state: "error",
+          requiresReview: needsReview,
+          error: needsReview
+            ? "La conexión con el servidor se interrumpió sin confirmar el análisis. La imagen podría haberse registrado: revisa Historial antes de volver a enviarla."
+            : mensajeDeFallo(reason),
+        });
+      }
       return null;
     }
   };
@@ -109,7 +121,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
           });
         }
       });
-      // Hasta tres archivos nunca enviados a la vez; el sondeo sigue en paralelo.
+      // Subir archivos de uno en uno reduce la carga simultánea del VPS.
       const pending = results.flatMap((result, index) => result.state === "pendiente" ? [index] : []);
       let nextIndex = 0;
       const workers = Array.from({ length: Math.min(MAX_UPLOADS, pending.length) }, async () => {
@@ -143,6 +155,9 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
 
   const retry = async (index: number) => {
     if (running) return;
+    if (results[index].requiresReview && !window.confirm(
+      "¿Ya comprobaste en Historial que esta imagen no se registró? Si el servidor la recibió antes del error, reenviarla puede crear un análisis duplicado.",
+    )) return;
     const signal = controllerRef.current?.signal;
     if (!signal || signal.aborted) return;
     setRunning(true);
@@ -200,7 +215,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         </div>
         {running && (
           <p role="status" className="mt-4 text-sm text-[var(--ink-soft)]">
-            Las imágenes se envían en grupos de hasta {MAX_UPLOADS}. Las tareas en cola se consultan automáticamente y el porcentaje avanza cuando terminan.
+            Las imágenes se envían de una en una para evitar saturar el VPS. Las tareas en cola se consultan automáticamente y el porcentaje avanza cuando terminan.
           </p>
         )}
       </div>
@@ -235,6 +250,16 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
                   {result.state === "error" && (
                     <span className="flex max-w-xl flex-wrap items-center gap-3">
                       <span className="text-xs text-[var(--coral)]">{result.error}</span>
+                      {result.requiresReview && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate("historial")}
+                          disabled={running}
+                          className="min-h-11 border border-[var(--petrol)] px-4 py-1.5 text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)] transition-colors hover:bg-[var(--petrol)] hover:text-white disabled:opacity-40"
+                        >
+                          Revisar historial
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => void retry(index)}
@@ -243,7 +268,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
                       >
                         {result.analysis && (result.analysis.estado === "EN_COLA" || result.analysis.estado === "EN_PROCESO")
                           ? "Reanudar consulta"
-                          : "Reintentar"}
+                          : result.requiresReview ? "Reintentar tras comprobar" : "Reintentar"}
                       </button>
                     </span>
                   )}

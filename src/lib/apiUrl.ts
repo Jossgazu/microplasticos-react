@@ -10,6 +10,9 @@
  * por accidente en una respuesta del servidor.
  */
 const API_PREFIX = "/api/v1";
+// El backend de análisis es un origen propio y explícitamente confiable.
+// No aceptar este destino desde una URL recibida en la respuesta de la API.
+const DIRECT_ANALYSIS_API = "https://microplasticos.duckdns.org/api/v1";
 
 export function normalizarBaseApi(value?: string): string {
   const configurada = value?.trim().replace(/\/+$/, "") || API_PREFIX;
@@ -31,6 +34,15 @@ export function normalizarBaseApi(value?: string): string {
  */
 export function baseApiParaEntorno(value: string | undefined, production: boolean): string {
   return normalizarBaseApi(production ? API_PREFIX : value);
+}
+
+/**
+ * Las peticiones de carga (>6 MB) y seguimiento se hacen directamente al
+ * backend en producción, sin pasar por el proxy de Netlify (límite de 26 s).
+ * Login, refresh HttpOnly y CSRF permanecen en /api del mismo origen.
+ */
+export function baseAnalisisParaEntorno(value: string | undefined, production: boolean): string {
+  return production ? DIRECT_ANALYSIS_API : normalizarBaseApi(value);
 }
 
 export function construirUrlApi(path: string, base: string): string {
