@@ -403,7 +403,7 @@ export async function cerrarSesion(): Promise<void> {
 function rutaPrivadaSegura(url: string, patron: RegExp): string {
   const origenActual = typeof window === "undefined" ? "http://localhost" : window.location?.origin || "http://localhost";
   const absoluta = new URL(url, origenActual);
-  const hostBackend = new URL("https://microplasticos.duckdns.org").origin;
+  const hostBackend = new URL(API_URL, origenActual).origin;
   const origenBackendConfigurado = new URL(API_URL, origenActual).origin;
   const origenPagina = typeof window === "undefined" ? null : window.location?.origin || null;
   if (!patron.test(absoluta.pathname) || (
