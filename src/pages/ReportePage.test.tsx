@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
@@ -98,6 +98,60 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(obtenerDataset).toHaveBeenCalledWith(87, true);
   });
 
+  it("presenta un informe editorial con procedencia real y la tabla técnica como PRIMERA sección", async () => {
+    obtenerDataset.mockResolvedValue({
+      id_dataset: 87, id_muestra: 18, nombre: "Muestreo de laboratorio UV",
+      estado: "EN_PROCESO", total_imagenes: 4,
+      analisis: [
+        { id_analisis: 110, estado: "COMPLETADO" },
+        { id_analisis: 111, estado: "COMPLETADO" },
+        { id_analisis: 112, estado: "EN_PROCESO" },
+      ],
+    });
+    render(<ReportePage datasetId={87} />);
+    await screen.findByText("QA-18");
+
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toContain("Resultados");
+    expect(screen.getByText("Muestreo de laboratorio UV")).toBeTruthy();
+    expect(screen.getByText("Dataset · ID")).toBeTruthy();
+    expect(screen.getByText("#87")).toBeTruthy();
+    expect(screen.getByText("#18")).toBeTruthy();
+    expect(screen.getAllByText("bestv2-qa").length).toBeGreaterThan(0);
+    expect(screen.getByText("en proceso")).toBeTruthy();
+    expect(screen.getByText("4")).toBeTruthy();
+    const secciones = screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent);
+    expect(secciones.slice(0, 3)).toEqual([
+      "Detalle de detecciones", "Indicadores del lote", "Imagen analizada",
+    ]);
+    expect(screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" })).toBeTruthy();
+    expect(screen.getByRole("complementary", { name: "Ficha de la imagen analizada" })).toBeTruthy();
+    expect(screen.getByText(/no constituyen confirmación química/)).toBeTruthy();
+  });
+
+  it("informa todos los modelos y canales realmente utilizados si el lote es heterogéneo", async () => {
+    obtener.mockImplementation(async (id: number) => id === 111
+      ? { ...analysis(id), modelo_version: "modelo-UV-v3", canal_led: "UV" }
+      : analysis(id));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("Modelos utilizados")).toBeTruthy();
+    expect(screen.getByText("bestv2-qa · modelo-UV-v3")).toBeTruthy();
+    expect(screen.getByText(/Canal LED:/).textContent).toContain("BLANCO, UV");
+    expect(screen.getAllByText("2").length).toBeGreaterThan(0);
+  });
+
+  it("rechaza detalle de dataset cuya muestra no corresponde con las imágenes devueltas", async () => {
+    obtenerDataset.mockResolvedValue({
+      id_dataset: 87, id_muestra: 999,
+      analisis: [{ id_analisis: 110, estado: "COMPLETADO" }],
+    });
+    render(<ReportePage datasetId={87} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent)
+      .toContain("análisis de otra muestra"));
+    expect(screen.queryByRole("heading", { name: "Indicadores del lote" })).toBeNull();
+    expect(exportarPdf).not.toHaveBeenCalled();
+  });
+
   it("rechaza enlaces antiguos que mezclen dos datasets de una MISMA muestra", async () => {
     obtener.mockImplementation(async (id: number) =>
       id === 111 ? { ...analysis(id), id_dataset: 88 } : analysis(id));
@@ -147,6 +201,26 @@ describe("reporte de análisis y exportación CP-08", () => {
     );
     expect(screen.getByLabelText("Forma")).toBeTruthy();
     expect(screen.getByLabelText("Confianza < 0,40")).toBeTruthy();
+  });
+
+  it("filtra por forma, umbral y limpia filtros sin alterar la tabla original", async () => {
+    obtener.mockResolvedValue(analysis(110, [
+      baseParticle,
+      { ...baseParticle, id_particula: 6, clase_n4: "FRAGMENTO", confianza_n4: "0.81" },
+    ]));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "#6" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Forma"), { target: { value: "FRAGMENTO" } });
+    expect(screen.queryByRole("button", { name: "#5" })).toBeNull();
+    expect(screen.getByRole("button", { name: "#6" })).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Confianza < 0,40"));
+    expect(screen.getByText("Sin detecciones para estos filtros.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    expect(screen.getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "#6" })).toBeTruthy();
+    expect((screen.getByLabelText("Confianza < 0,40") as HTMLInputElement).checked).toBe(false);
   });
 
   it("exporta CSV por IDs de análisis y descarga un solo PDF por el dataset de todas las imágenes", async () => {
@@ -229,7 +303,38 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110]} />);
     await waitFor(() => expect(screen.getByText("El análisis no registró detecciones.")).toBeTruthy());
     expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("status").textContent).toContain("no fue incluido");
+    expect(screen.getByRole("button", { name: "Original" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText(/su archivo anotado no fue incluido/)).toBeNull();
+    expect(screen.getByText("Confianza mediana").parentElement?.textContent).toContain("—");
+    expect(screen.getByText("Área mediana (µm²*)").parentElement?.textContent).toContain("—");
+    expect(screen.queryByText("Figura 01 / Confianza")).toBeNull();
+  });
+
+  it("deshabilita detecciones incluso si el servidor entrega una imagen anotada para cero partículas", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, []),
+      ruta_imagen_segmentada: "/api/v1/private-media/analisis/110/anotada/",
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Original" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Imagen del análisis 110/).textContent).toContain("/original/");
+    expect(screen.queryByText(/su archivo anotado no fue incluido/)).toBeNull();
+  });
+
+  it("gestiona fallo de ambas imágenes protegidas sin fingir que existe una salida anotada", async () => {
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByRole("figure")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Detecciones" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Error de imagen QA" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("no se pudo cargar"));
+    expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Error de imagen QA" }));
+    expect(screen.getByText("No hay imagen disponible.")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Tampoco fue posible cargar la imagen original");
+    expect(screen.getByRole("button", { name: "Original" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("reporta fallo de servicio sin fabricar métricas", async () => {
@@ -251,6 +356,24 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText(/Selección: #5/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Confianza < 0,40"));
     expect(screen.getByText(/2 detecciones · Página/)).toBeTruthy();
+  });
+
+  it("conserva selección de galería, modos original/anotado y zoom con ficha técnica disponible", async () => {
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    const ficha = screen.getByRole("complementary", { name: "Ficha de la imagen analizada" });
+    expect(within(ficha).getByText("#110")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }));
+    expect(within(ficha).getByText("#111")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Detecciones" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Original" }));
+    expect(screen.getByRole("button", { name: "Original" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Imagen original · Análisis #111/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ampliar" }));
+    expect(screen.getByRole("button", { name: "Ajustar" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Ajustar" }));
+    expect(screen.getByRole("button", { name: "Ampliar" }).getAttribute("aria-pressed")).toBe("false");
   });
 
   it("muestra RGB de máscara y coordenadas sobre la imagen de la partícula seleccionada", async () => {

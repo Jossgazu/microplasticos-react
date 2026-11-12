@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { PageHeader, btnGhost } from "../components/app-ui";
 import { Dispersion, Histograma } from "../components/ReportCharts";
 import ImagenProtegida from "../components/ImagenProtegida";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, listarDatasetsAnalisis,
-  obtenerDatasetAnalisis, obtenerAnalisis, type Analisis,
+  obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type DatasetAnalisisDetalle,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import {
@@ -17,7 +16,7 @@ const EMPTY_ANALYSIS_IDS: number[] = [];
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
 
-type DatosReporte = { details: Analisis[]; datasetId: number | null };
+type DatosReporte = { details: Analisis[]; datasetId: number | null; dataset: DatasetAnalisisDetalle | null };
 
 async function cargarDatosReporte(datasetId: number | null, analysisIds: number[], admin: boolean): Promise<DatosReporte> {
   if (datasetId !== null) {
@@ -30,7 +29,10 @@ async function cargarDatosReporte(datasetId: number | null, analysisIds: number[
       const id = item.id_dataset ?? item.fk_dataset;
       return id !== undefined && id !== null && id !== datasetId;
     })) throw new ApiError("Se recibió un análisis ajeno al dataset solicitado.", 403);
-    return { details, datasetId };
+    if (details.some((item) => item.muestra.id_muestra !== dataset.id_muestra)) {
+      throw new ApiError("El detalle incluye un análisis de otra muestra.", 403);
+    }
+    return { details, datasetId, dataset };
   }
 
   if (!analysisIds.length) throw new ApiError("No se seleccionó ningún análisis.");
@@ -68,10 +70,10 @@ async function cargarDatosReporte(datasetId: number | null, analysisIds: number[
     const dataset = await obtenerDatasetAnalisis(id, admin);
     const belong = new Set(dataset.analisis.map((item) => item.id_analisis));
     if (analysisIds.every((idAnalisis) => belong.has(idAnalisis))) {
-      return { details, datasetId: id };
+      return { details, datasetId: id, dataset };
     }
   }
-  if (analysisIds.length === 1) return { details, datasetId: null };
+  if (analysisIds.length === 1) return { details, datasetId: null, dataset: null };
   throw new ApiError("No se pudo verificar que todas las imágenes pertenecen al mismo dataset.");
 }
 
@@ -82,26 +84,45 @@ function rgbValido(rgb?: number[] | null): rgb is [number, number, number] {
 function ColorMedido({ rgb, mascara }: { rgb?: number[] | null; mascara?: boolean }) {
   if (!rgbValido(rgb)) return <span className="text-[var(--ink-soft)]">RGB no disponible</span>;
   const texto = `RGB(${rgb.join(", ")})`;
-  return <span className="inline-flex items-center gap-2" title={mascara ? "RGB medio de píxeles segmentados" : "RGB medio de la caja con fondo"}>
-    <span aria-hidden="true" className="inline-block h-5 w-5 shrink-0 rounded-sm border border-[var(--line-strong)]" style={{ backgroundColor: `rgb(${rgb.join(",")})` }} />
-    <span className="whitespace-nowrap font-mono-sci text-xs">{texto}</span>
-    <span className="text-[10px] text-[var(--ink-soft)]">{mascara ? "Máscara" : "Caja"}</span>
+  return <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1" title={mascara ? "RGB medio de píxeles segmentados" : "RGB medio de la caja con fondo"}>
+    <span aria-hidden="true" className="inline-block h-4 w-4 shrink-0 border border-black/15" style={{ backgroundColor: `rgb(${rgb.join(",")})` }} />
+    <span className="whitespace-nowrap font-mono-sci text-[11px] tabular-nums">{texto}</span>
+    <span className="text-[10px] opacity-65">{mascara ? "Máscara" : "Caja"}</span>
   </span>;
 }
 
-function Kpi({ valor, etiqueta, destacado = false }: { valor: string; etiqueta: string; destacado?: boolean }) {
-  return (
-    <div className={destacado ? "bg-[var(--ink)] px-5 py-7 text-[var(--paper)]" : "bg-[var(--paper)] px-5 py-7"}>
-      <p className="font-display text-[clamp(1.9rem,3.4vw,3.1rem)] leading-none tabular-nums">{valor}</p>
-      <p className="mt-3 font-mono-sci text-[10px] uppercase tracking-[0.12em] opacity-75">{etiqueta}</p>
+function Metadato({ label, value }: { label: string; value: string | number }) {
+  return <div className="min-w-0 border-l border-[var(--line-strong)] py-1 pl-4 first:border-l-0 first:pl-0">
+    <dt className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">{label}</dt>
+    <dd className="mt-2 break-words text-[13px] font-medium leading-snug text-[var(--ink)]">{value}</dd>
+  </div>;
+}
+
+function Kpi({ valor, etiqueta, nota }: { valor: string; etiqueta: string; nota: string }) {
+  return <div className="min-w-0 border-t-2 border-[var(--ink)] px-1 pb-4 pt-4">
+    <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">{etiqueta}</p>
+    <p className="mt-3 font-display text-[clamp(2rem,3.5vw,3.4rem)] leading-none tracking-[-0.035em] tabular-nums text-[var(--ink)]">{valor}</p>
+    <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">{nota}</p>
+  </div>;
+}
+
+function SeccionCabecera({ numeroSeccion, titulo, descripcion }: {
+  numeroSeccion: string; titulo: string; descripcion: string;
+}) {
+  return <div className="mb-5 flex flex-col gap-3 border-b border-[var(--line-strong)] pb-5 sm:flex-row sm:items-start sm:gap-6">
+    <span className="shrink-0 pt-1 font-mono-sci text-xs font-semibold tracking-[0.12em] text-[var(--petrol)]">{numeroSeccion}</span>
+    <div className="min-w-0 flex-1">
+      <h2 className="font-display text-[clamp(1.5rem,2.5vw,2.1rem)] leading-tight text-[var(--ink)]">{titulo}</h2>
+      <p className="mt-1.5 max-w-3xl text-[13px] leading-relaxed text-[var(--ink-soft)]">{descripcion}</p>
     </div>
-  );
+  </div>;
 }
 
 export default function ReportePage({
   analysisIds = EMPTY_ANALYSIS_IDS, datasetId = null, admin = false,
 }: { analysisIds?: number[]; datasetId?: number | null; admin?: boolean }) {
   const [details, setDetails] = useState<Analisis[]>([]);
+  const [dataset, setDataset] = useState<DatasetAnalisisDetalle | null>(null);
   const [loadedDatasetId, setLoadedDatasetId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -123,6 +144,7 @@ export default function ReportePage({
     setLoading(true);
     setError("");
     setDetails([]);
+    setDataset(null);
     setLoadedDatasetId(null);
     setPage(0);
     setSelectedImage(0);
@@ -142,6 +164,7 @@ export default function ReportePage({
       .then((response) => {
         if (active) {
           setDetails(response.details);
+          setDataset(response.dataset);
           setLoadedDatasetId(response.datasetId);
         }
       })
@@ -160,6 +183,13 @@ export default function ReportePage({
   const scatter = useMemo(() => dispersionDetecciones(particles), [particles]);
   const first = details[0];
   const selected = details[Math.min(selectedImage, details.length - 1)];
+  const modelos = [...new Set(details.map((item) => item.modelo_version).filter(Boolean))];
+  const canales = [...new Set(details.map((item) => item.canal_led).filter(Boolean))];
+  const estadoRegistro = dataset?.estado
+    ? dataset.estado.replaceAll("_", " ").toLowerCase()
+    : `${details.length} análisis completados`;
+  const imagenesRegistradas = typeof dataset?.total_imagenes === "number"
+    ? dataset.total_imagenes : null;
   const revision = confidence.filter((n) => n < UMBRAL_REVISION).length;
   const tipos = useMemo(() => {
     const counts = new Map<string, number>();
@@ -180,13 +210,17 @@ export default function ReportePage({
   const totalPages = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE));
   const rows = filtradas.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const erroresSeleccion = selected ? erroresImagen[selected.id_analisis] : undefined;
-  const anotadaDisponible = Boolean(selected?.ruta_imagen_segmentada && !erroresSeleccion?.anotada);
+  // Una salida guardada no implica detecciones: con cero partículas el modo
+  // «Detecciones» debe permanecer deshabilitado aunque exista el archivo.
+  const sinDetecciones = selected?.particulas.length === 0;
+  const anotadaDisponible = Boolean(!sinDetecciones && selected?.ruta_imagen_segmentada && !erroresSeleccion?.anotada);
   const originalDisponible = Boolean(selected?.ruta_imagen_original && !erroresSeleccion?.original);
   const mostrandoAnotada = modoImagen === "anotada" && anotadaDisponible;
   const urlImagen = mostrandoAnotada
     ? selected?.ruta_imagen_segmentada
     : originalDisponible ? selected?.ruta_imagen_original : anotadaDisponible ? selected?.ruta_imagen_segmentada : null;
-  const sinAnotacion = selected?.estado === "COMPLETADO" && !anotadaDisponible;
+  const vistaAnotada = Boolean(urlImagen && urlImagen === selected?.ruta_imagen_segmentada);
+  const sinAnotacion = selected?.estado === "COMPLETADO" && !sinDetecciones && !anotadaDisponible;
   const marcada = selected?.particulas.find((p) => p.id_particula === selectedParticle);
   const bbox = marcada?.bbox_xyxy;
   const bboxValida = bbox && bbox.length === 4 && bbox.every((valor) => Number.isFinite(valor)) &&
@@ -239,57 +273,111 @@ export default function ReportePage({
     document.getElementById("visor-detecciones")?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
-  if (loading) return <div role="status" className="border border-[var(--line-strong)] p-10 text-center">Cargando resultados…</div>;
-  if (!first) return <p role="alert" className="border-l-2 border-[var(--coral)] pl-4">{error || "No se encontró el análisis solicitado."}</p>;
+  if (loading) return <div role="status" className="border-y-2 border-[var(--ink)] px-6 py-10">
+    <p className="font-mono-sci text-xs uppercase tracking-[0.15em] text-[var(--petrol)]">Informe de laboratorio / Consultando registros</p>
+    <p className="mt-4 font-display text-2xl text-[var(--ink)]">Cargando resultados…</p>
+    <p className="mt-2 text-sm text-[var(--ink-soft)]">Recuperando mediciones y datos de procedencia.</p>
+  </div>;
+  if (!first) return <div role="alert" className="border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] p-6">
+    <p className="font-mono-sci text-[10px] uppercase tracking-[0.16em]">No fue posible elaborar el informe</p>
+    <p className="mt-2 font-display text-xl">{error || "No se encontró el análisis solicitado."}</p>
+    <p className="mt-2 text-sm text-[var(--ink-soft)]">No se muestran métricas sin registros verificados.</p>
+  </div>;
 
   return (
-    <div>
-      <PageHeader
-        eyebrow="Reporte de detecciones"
-        title="Muestra"
-        accent={first.muestra.codigo}
-        description={first.muestra.punto_monitoreo + " · " + details.length + " imagen(es) · " + first.modelo_version}
-        actions={<div className="flex flex-wrap gap-3">
-          <button type="button" className={btnGhost} disabled={Boolean(exporting)} onClick={() => void exportarCsv()}>{exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}</button>
-          <button type="button" className={btnGhost} disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>{exporting === "pdf" ? "Exportando PDF…" : "Exportar PDF"}</button>
-        </div>}
-      />
-      {error && <p role="alert" className="my-4 border-l-2 border-[var(--coral)] pl-3 text-sm">{error}</p>}
+    <article className="mx-auto max-w-[1480px] text-[var(--ink)]">
+      <header className="border-t-4 border-[var(--ink)]">
+        <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 border-b border-[var(--line-strong)] py-3 font-mono-sci text-[10px] uppercase tracking-[0.16em] text-[var(--ink-soft)]">
+          <span>Registro de análisis / Microplásticos aerotransportados</span>
+          <span>{loadedDatasetId ? `Dataset ${loadedDatasetId}` : "Selección de análisis"} · Datos del sistema</span>
+        </div>
+        <div className="grid gap-7 py-9 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:gap-10">
+          <div className="min-w-0">
+            <p className="font-mono-sci text-[11px] font-semibold uppercase tracking-[0.15em] text-[var(--petrol)]">Informe técnico · Detección por visión computacional</p>
+            <h1 className="mt-3 font-display text-[clamp(2.3rem,5.3vw,4.6rem)] leading-[1.04] tracking-[-0.035em]">
+              Resultados <span className="block text-[var(--petrol)]">{first.muestra.codigo}</span>
+            </h1>
+            <p className="mt-4 max-w-[72ch] text-sm leading-[1.8] text-[var(--ink-soft)]">
+              Registro de partículas detectadas en imágenes del lote. Las métricas reflejan los resultados almacenados
+              por el sistema; no sustituyen la confirmación de composición química.
+            </p>
+            {dataset?.nombre && <p className="mt-3 text-sm"><span className="text-[var(--ink-soft)]">Nombre del dataset:</span> {dataset.nombre}</p>}
+          </div>
+          <div className="flex flex-wrap items-end gap-2 lg:justify-end" aria-label="Exportaciones del informe">
+            <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={Boolean(exporting)} onClick={() => void exportarCsv()}>
+              {exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}
+            </button>
+            <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>
+              {exporting === "pdf" ? "Exportando PDF…" : "Exportar PDF"}
+            </button>
+          </div>
+        </div>
+        <dl aria-label="Trazabilidad del análisis" className="grid grid-cols-2 gap-x-4 gap-y-5 border-y border-[var(--line-strong)] py-5 md:grid-cols-3 lg:grid-cols-6">
+          <Metadato label="Dataset · ID" value={loadedDatasetId ? `#${loadedDatasetId}` : "No verificado"} />
+          <Metadato label="Muestra · ID" value={`#${first.muestra.id_muestra}`} />
+          <Metadato label="Punto de monitoreo" value={first.muestra.punto_monitoreo || "No registrado"} />
+          <Metadato label="Fecha de colecta" value={formatDate(first.muestra.fecha_colecta)} />
+          <Metadato label={modelos.length === 1 ? "Modelo utilizado" : "Modelos utilizados"} value={modelos.join(" · ") || "No registrado"} />
+          <Metadato label="Estado del registro" value={estadoRegistro} />
+        </dl>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-[var(--line)] py-3 text-[11px] text-[var(--ink-soft)]">
+          <p><span className="font-medium text-[var(--ink)]">{details.length}</span> análisis finalizados en este informe
+            {imagenesRegistradas !== null && <> / <span className="font-medium text-[var(--ink)]">{imagenesRegistradas}</span> imágenes registradas en el dataset</>}
+          </p>
+          <p>Canal LED: <span className="font-medium text-[var(--ink)]">{canales.join(", ") || "No registrado"}</span> · Primer análisis: {formatDate(first.fecha_analisis, true)}</p>
+        </div>
+      </header>
+      {error && <p role="alert" className="my-5 border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">{error}</p>}
 
-      <section className="mt-6 border border-[var(--line-strong)]">
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--line)] px-5 py-4">
-          <h2 className="font-display text-xl">Detalle de detecciones</h2>
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="flex items-center gap-2 text-xs">
+      <section aria-label="Registro técnico de detecciones" className="mt-10">
+        <SeccionCabecera numeroSeccion="01 / REGISTRO" titulo="Detalle de detecciones"
+          descripcion="Listado verificable por imagen. Seleccione un identificador para localizar la partícula sobre la micrografía." />
+        <div className="flex flex-wrap items-end justify-between gap-4 bg-[var(--paper-soft)] px-4 py-4 sm:px-5">
+          <div>
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.13em] text-[var(--ink-soft)]">Resultados de la consulta</p>
+            <p aria-live="polite" className="mt-1 text-sm">
+              <span className="font-semibold tabular-nums">{filtradas.length}</span> de {particles.length} detecciones visibles
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+            <label className="flex items-center gap-2 text-xs font-medium">
               Forma
-              <select className="border border-[var(--line)] bg-[var(--paper)] px-2 py-2" value={tipo}
+              <select className="min-h-10 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--petrol)]" value={tipo}
                 onChange={(event) => { setTipo(event.target.value); setPage(0); }}>
                 <option value="TODAS">Todas</option>
                 {tipos.map((item) => <option key={item.clase} value={item.clase}>{titleCase(item.clase)}</option>)}
               </select>
             </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs">
-              <input type="checkbox" checked={soloRevision} onChange={(event) => { setSoloRevision(event.target.checked); setPage(0); }} />
+            <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={soloRevision} onChange={(event) => { setSoloRevision(event.target.checked); setPage(0); }} />
               Confianza &lt; 0,40
             </label>
+            {(tipo !== "TODAS" || soloRevision) && <button type="button" className="min-h-10 text-xs text-[var(--petrol)] underline underline-offset-4"
+              onClick={() => { setTipo("TODAS"); setSoloRevision(false); setPage(0); }}>Limpiar filtros</button>}
           </div>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[610px] border-collapse text-left">
-            <thead><tr className="border-b border-[var(--line)]">
+        <p className="border-x border-[var(--line)] px-4 py-2 text-[11px] text-[var(--ink-soft)] sm:hidden">
+          Desliza horizontalmente para consultar todas las columnas.
+        </p>
+        <div role="region" aria-label="Tabla de detecciones; desplazamiento horizontal" tabIndex={0}
+          className="overflow-x-auto border-x border-[var(--line)] focus-visible:outline-2 focus-visible:outline-[var(--petrol)]">
+          <table className="w-full min-w-[770px] border-collapse text-left">
+            <thead className="bg-[var(--paper-soft)]"><tr className="border-y border-[var(--line)]">
               {["ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB"].map((heading) =>
-                <th key={heading} scope="col" className="px-4 py-3 font-mono-sci text-[10px] font-normal uppercase tracking-wider text-[var(--ink-soft)]">{heading}</th>
+                <th key={heading} scope="col" className="px-4 py-4 font-mono-sci text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--ink-soft)]">{heading}</th>
               )}
             </tr></thead>
             <tbody>
-              {!rows.length && <tr><td colSpan={6} className="p-6 text-center text-sm">Sin detecciones para estos filtros.</td></tr>}
+              {!rows.length && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-[var(--ink-soft)]">Sin detecciones para estos filtros.</td></tr>}
               {rows.map((particle) => <tr key={particle.id_analisis + "-" + particle.id_particula}
-                className="border-b border-[var(--line)]/60 last:border-0 hover:bg-[var(--paper-soft)]">
-                <td className="px-4 py-3"><button type="button" className="font-mono-sci text-xs text-[var(--petrol)] underline underline-offset-4" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button></td>
-                <td className="max-w-40 truncate px-4 py-3 text-xs" title={particle.imagen}>{particle.imagen}</td>
-                <td className="px-4 py-3 text-sm">{titleCase(particle.clase_n4)}</td>
-                <td className="px-4 py-3 font-mono-sci text-xs">{numeroValido(particle.area_um2) === null ? "—" : numero.format(Number(particle.area_um2))}</td>
-                <td className="px-4 py-3 font-mono-sci text-xs">{longitudCajaUm(particle) === null ? "—" : numero.format(longitudCajaUm(particle)!)}</td>
+                className="border-b border-[var(--line)]/60 last:border-0 even:bg-[var(--paper-soft)]/50 hover:bg-[var(--paper-soft)]">
+                <td className="px-4 py-4"><button type="button" className="min-h-8 border-b border-[var(--petrol)] font-mono-sci text-xs font-semibold text-[var(--petrol)] hover:border-[var(--ink)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button></td>
+                <td className="max-w-44 truncate px-4 py-4 font-mono-sci text-[11px] text-[var(--ink-soft)]" title={particle.imagen}>{particle.imagen}</td>
+                <td className="px-4 py-4 text-sm font-medium">{titleCase(particle.clase_n4)}</td>
+                <td className="px-4 py-4 font-mono-sci text-xs tabular-nums">{numeroValido(particle.area_um2) === null ? "—" : numero.format(Number(particle.area_um2))}</td>
+                <td className="px-4 py-4 font-mono-sci text-xs tabular-nums">{longitudCajaUm(particle) === null ? "—" : numero.format(longitudCajaUm(particle)!)}</td>
                 <td className="px-4 py-3 text-sm"><div className="space-y-1">
                   <ColorMedido rgb={particle.color_rgb} mascara={particle.fuente_color === "MASCARA"} />
                   <span className="block text-[10px] text-[var(--ink-soft)]">{particle.clase_n3 ? titleCase(particle.clase_n3) : "—"}</span>
@@ -298,41 +386,60 @@ export default function ReportePage({
             </tbody>
           </table>
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] px-5 py-3">
-          <span className="font-mono-sci text-[10px]">{filtradas.length} detecciones · Página {page + 1} de {totalPages}</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--line)] bg-[var(--paper-soft)] px-5 py-3">
+          <span className="font-mono-sci text-[11px] tabular-nums">{filtradas.length} detecciones · Página {page + 1} de {totalPages}</span>
           <div className="flex gap-2">
-            <button type="button" disabled={page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-35">Anterior</button>
-            <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage((n) => Math.min(totalPages - 1, n + 1))} className="border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-35">Siguiente</button>
+            <button type="button" disabled={page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-35">Anterior</button>
+            <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage((n) => Math.min(totalPages - 1, n + 1))} className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-35">Siguiente</button>
           </div>
+        </div>
+        <p className="mt-3 max-w-[100ch] text-[11px] leading-relaxed text-[var(--ink-soft)]">
+          * Las magnitudes en µm son estimaciones registradas por el sistema. La longitud se aproxima mediante el lado mayor de la caja
+          delimitadora, no mediante la longitud real de la trayectoria de una fibra. «—» indica dato no disponible.
+        </p>
+      </section>
+
+      <section className="mt-12" aria-label="Indicadores del lote">
+        <SeccionCabecera numeroSeccion="02 / SÍNTESIS" titulo="Indicadores del lote"
+          descripcion="Estadísticos descriptivos calculados únicamente sobre las detecciones de los análisis cargados." />
+        <div className="grid gap-x-6 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
+          <Kpi valor={numero.format(particles.length)} etiqueta="Detecciones registradas" nota={`En ${details.length} imagen(es) analizadas.`} />
+          <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" nota={`Calculada sobre ${confidence.length} puntuaciones válidas.`} />
+          <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" nota={`${areas.length} áreas positivas registradas.`} />
+          <Kpi valor={String(revision)} etiqueta="Bajo umbral de revisión" nota={`Confianza inferior a 0,40 entre ${confidence.length} puntuaciones válidas.`} />
         </div>
       </section>
-      <div className="mt-9 grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-2 xl:grid-cols-4">
-        <Kpi destacado valor={numero.format(particles.length)} etiqueta="Detecciones" />
-        <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" />
-        <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" />
-        <Kpi valor={String(revision)} etiqueta="Con confianza inferior a 0,40" />
-      </div>
 
-      <section id="visor-detecciones" className="mt-9 border border-[var(--line-strong)] p-5 md:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <h2 className="font-display text-2xl">Imagen analizada</h2>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={!originalDisponible} onClick={() => { setModoImagen("original"); setTamanoImagen(null); }}
-              aria-pressed={modoImagen === "original"} className={modoImagen === "original" ? "border border-[var(--petrol)] bg-[var(--petrol)] px-3 py-2 text-xs text-white" : "border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-40"}>Original</button>
-            <button type="button" disabled={!anotadaDisponible} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
-              aria-pressed={modoImagen === "anotada"} className={modoImagen === "anotada" ? "border border-[var(--petrol)] bg-[var(--petrol)] px-3 py-2 text-xs text-white" : "border border-[var(--line)] px-3 py-2 text-xs disabled:opacity-40"}>Detecciones</button>
-            <button type="button" onClick={() => setZoom((z) => !z)} className="border border-[var(--line)] px-3 py-2 text-xs">{zoom ? "Ajustar" : "Ampliar"}</button>
+      <section id="visor-detecciones" className="mt-14 scroll-mt-6">
+        <SeccionCabecera numeroSeccion="03 / INSPECCIÓN" titulo="Imagen analizada"
+          descripcion="Inspección visual del archivo original y de la salida del modelo. Las selecciones de la tabla se resaltan sobre la imagen cuando hay coordenadas disponibles." />
+        <div className="border border-[var(--line-strong)]">
+          <div className="flex flex-wrap items-center justify-between gap-4 bg-[var(--ink)] px-4 py-3 text-[var(--paper)] sm:px-6">
+            <div>
+              <p className="font-mono-sci text-[10px] uppercase tracking-[0.15em] opacity-70">Visor de micrografías</p>
+              <p className="mt-1 font-mono-sci text-xs">Imagen {selectedImage + 1}/{details.length} · Análisis #{selected.id_analisis}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2" aria-label="Controles de imagen">
+              <button type="button" disabled={!originalDisponible} onClick={() => { setModoImagen("original"); setTamanoImagen(null); }}
+                aria-pressed={Boolean(urlImagen && !vistaAnotada)} className={urlImagen && !vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Original</button>
+              <button type="button" disabled={!anotadaDisponible} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
+                aria-pressed={vistaAnotada} className={vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Detecciones</button>
+              <button type="button" onClick={() => setZoom((z) => !z)} aria-pressed={zoom}
+                className="min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10">{zoom ? "Ajustar" : "Ampliar"}</button>
+            </div>
           </div>
-        </div>
-
-        <div className={zoom ? "mt-5 overflow-auto border border-[var(--line)]" : "mt-5 flex justify-center overflow-hidden border border-[var(--line)]"}>
+          <div className="grid lg:grid-cols-[minmax(0,1fr)_290px]">
+            <figure className="min-w-0 bg-[#182521]">
+              <div className={zoom
+                ? "max-h-[75vh] min-h-80 overflow-auto p-3 sm:p-5"
+                : "flex min-h-80 items-center justify-center overflow-hidden p-3 sm:min-h-[440px] sm:p-5"}>
           {urlImagen ? (
             <div className={zoom ? "relative inline-block min-w-[1100px]" : "relative inline-block max-w-full"}>
               <ImagenProtegida
                 key={urlImagen}
                 src={urlImagen}
                 alt={"Imagen del análisis " + selected.id_analisis}
-                className={zoom ? "block w-full" : "block max-h-[36rem] max-w-full object-contain"}
+                className={zoom ? "block w-full" : "block max-h-[35rem] max-w-full object-contain"}
                 onLoad={(event) => setTamanoImagen({ ancho: event.currentTarget.naturalWidth, alto: event.currentTarget.naturalHeight })}
                 onError={() => {
                   if (!selected) return;
@@ -361,85 +468,162 @@ export default function ReportePage({
                 </svg>
               )}
             </div>
-          ) : <p className="px-4 py-16 text-sm">No hay imagen disponible.</p>}
+          ) : <p className="px-4 py-16 text-sm text-white/70">No hay imagen disponible.</p>}
+              </div>
+              <figcaption className="flex flex-wrap justify-between gap-2 border-t border-white/15 px-4 py-3 text-[11px] leading-relaxed text-white/75 sm:px-5">
+                <span>{vistaAnotada ? "Salida anotada del modelo" : "Imagen original"} · Análisis #{selected.id_analisis}</span>
+                <span>{tamanoImagen ? `${tamanoImagen.ancho} × ${tamanoImagen.alto} px` : "Dimensiones no disponibles"}</span>
+              </figcaption>
+            </figure>
+            <aside aria-label="Ficha de la imagen analizada" className="min-w-0 border-t border-[var(--line-strong)] bg-[var(--paper-soft)] p-5 lg:border-l lg:border-t-0">
+              <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Ficha de imagen</p>
+              <h3 className="mt-3 font-display text-2xl leading-none">#{selected.id_analisis}</h3>
+              <dl className="mt-5 space-y-3 border-y border-[var(--line-strong)] py-4 text-xs">
+                {[
+                  ["Estado", selected.estado.replaceAll("_", " ").toLowerCase()],
+                  ["Modelo", selected.modelo_version || "No registrado"],
+                  ["Canal LED", selected.canal_led || "No registrado"],
+                  ["Analizado", formatDate(selected.fecha_analisis, true)],
+                  ["Partículas", String(selected.particulas.length)],
+                  ["Procesamiento", numeroValido(selected.tiempo_procesamiento_s) === null
+                    ? "No disponible" : `${selected.tiempo_procesamiento_s} s`],
+                ].map(([label, value]) => (
+                  <div key={label} className="grid grid-cols-[100px_minmax(0,1fr)] items-start gap-3">
+                    <dt className="text-[var(--ink-soft)]">{label}</dt>
+                    <dd className="break-words font-medium text-[var(--ink)]">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {details.length > 1 && <div className="mt-5">
+                <h4 className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Imágenes del lote</h4>
+                <div className="mt-3 max-h-64 space-y-1 overflow-y-auto" aria-label="Seleccionar imagen del lote">
+                  {details.map((detail, indice) =>
+                    <button key={detail.id_analisis} type="button" onClick={() => elegirImagen(indice)}
+                      aria-pressed={indice === selectedImage}
+                      className={indice === selectedImage
+                        ? "w-full border-l-[3px] border-[var(--petrol)] bg-[var(--paper)] px-3 py-3 text-left text-xs font-semibold text-[var(--ink)]"
+                        : "w-full border-l-[3px] border-transparent px-3 py-3 text-left text-xs text-[var(--ink-soft)] hover:bg-[var(--paper)]"}>
+                      Imagen {indice + 1} · {detail.particulas.length} detecciones
+                    </button>
+                  )}
+                </div>
+              </div>}
+              {sinAnotacion && <p role="status" className="mt-5 border-l-2 border-[var(--ochre)] pl-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+                La imagen #{selected.id_analisis} finalizó su análisis, pero su archivo anotado {erroresSeleccion?.anotada ? "no se pudo cargar" : "no fue incluido en la respuesta del servidor"}. {originalDisponible ? "Se muestra la original." : "No hay archivo original de reemplazo disponible."} Puedes revisar el resultado individual del lote en el historial.
+              </p>}
+              {erroresSeleccion?.original && !anotadaDisponible && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-xs leading-relaxed text-[var(--coral)]">Tampoco fue posible cargar la imagen original. Comprueba el almacenamiento de archivos del servidor.</p>}
+              {marcada && <div className="mt-5 space-y-3 border-t border-[var(--line-strong)] pt-4 text-sm">
+                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Partícula seleccionada</p>
+                <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxValida ? " · Sin coordenadas guardadas" : ""}</p>
+                <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
+                {poligonoValido ? <details className="border-t border-[var(--line)] py-3">
+                  <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
+                  <p className="mt-2 text-xs text-[var(--ink-soft)]">Cada par es (x, y) en la imagen original, empezando en la esquina superior izquierda.</p>
+                  <code className="mt-2 block max-h-40 overflow-auto break-all font-mono text-[11px]">{JSON.stringify(poligono)}</code>
+                </details> : <p className="text-xs leading-relaxed text-[var(--ink-soft)]">Este análisis no incluye una máscara de segmentación. Se muestra la caja delimitadora.</p>}
+              </div>}
+            </aside>
+          </div>
         </div>
-        {sinAnotacion && <p role="status" className="mt-3 border-l-2 border-[var(--ochre)] pl-3 text-xs text-[var(--ink-soft)]">
-          La imagen #{selected.id_analisis} finalizó su análisis, pero su archivo anotado {erroresSeleccion?.anotada ? "no se pudo cargar" : "no fue incluido en la respuesta del servidor"}. Se muestra la original. Puedes revisar el resultado individual del lote en el historial.
-        </p>}
-        {erroresSeleccion?.original && !anotadaDisponible && <p role="alert" className="mt-3 text-xs text-[var(--coral)]">Tampoco fue posible cargar la imagen original. Comprueba el almacenamiento de archivos del servidor.</p>}
-        {details.length > 1 && <div className="mt-4 flex flex-wrap gap-2">
-          {details.map((detail, indice) =>
-            <button key={detail.id_analisis} type="button" onClick={() => elegirImagen(indice)}
-              aria-pressed={indice === selectedImage}
-              className={indice === selectedImage ? "border border-[var(--petrol)] px-3 py-2 text-xs text-[var(--petrol)]" : "border border-[var(--line)] px-3 py-2 text-xs"}>
-              Imagen {indice + 1} · {detail.particulas.length} detecciones
-            </button>
-          )}
-        </div>}
-        {marcada && <div className="mt-3 space-y-2 text-sm">
-          <p>Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxValida ? " · Sin coordenadas guardadas" : ""}</p>
-          <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
-          {poligonoValido ? <details className="border border-[var(--line)] p-3">
-            <summary className="cursor-pointer font-medium">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
-            <p className="mt-2 text-xs text-[var(--ink-soft)]">Cada par es (x, y) en la imagen original, empezando en la esquina superior izquierda.</p>
-            <code className="mt-2 block max-h-40 overflow-auto break-all font-mono text-xs">{JSON.stringify(poligono)}</code>
-          </details> : <p className="text-xs text-[var(--ink-soft)]">Este análisis no incluye una máscara de segmentación. Se muestra la caja delimitadora.</p>}
-        </div>}
       </section>
 
-      {particles.length > 0 ? (
-        <>
-          <div className="mt-9 grid gap-5 lg:grid-cols-2">
-            <section className="border border-[var(--line-strong)] p-5">
-              <h2 className="font-display text-xl">Distribución de confianza</h2>
-              <p className="mt-1 text-xs text-[var(--ink-soft)]">Puntuaciones del modelo por detección.</p>
-              <Histograma data={confidenceBars} label="Histograma de puntuaciones de confianza" destacarPrimeros />
+      <section className="mt-14" aria-label="Análisis exploratorio">
+        <SeccionCabecera numeroSeccion="04 / DISTRIBUCIONES" titulo="Análisis exploratorio"
+          descripcion="Distribuciones y relaciones observadas entre las partículas registradas. Los gráficos mantienen los valores originales del análisis." />
+        {particles.length > 0 ? (
+          <div className="space-y-5">
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
+                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 01 / Confianza</p>
+                <h3 className="mt-2 font-display text-2xl">Distribución de confianza</h3>
+                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">Frecuencia de puntuaciones del modelo por detección · {confidence.length} valores válidos.</p>
+                <div className="mt-5 border-t border-[var(--line)] pt-4">
+                  <Histograma data={confidenceBars} label="Histograma de puntuaciones de confianza" destacarPrimeros />
+                </div>
+                <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">El umbral de revisión se sitúa en 0,40; no es una garantía de identificación.</p>
+              </section>
+              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
+                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 02 / Área</p>
+                <h3 className="mt-2 font-display text-2xl">Distribución de áreas</h3>
+                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "Áreas segmentadas cuando hay máscara y áreas de caja en las demás detecciones." : "Área de las cajas; intervalos calculados con las detecciones."}</p>
+                <div className="mt-5 border-t border-[var(--line)] pt-4">
+                  <Histograma data={areaBars} label="Distribución de áreas de cajas detectadas" color="#c08a3e" />
+                </div>
+                <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">{areas.length} áreas positivas en los registros consultados.</p>
+              </section>
+            </div>
+
+            <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
+              <div className="flex flex-wrap items-end justify-between gap-5">
+                <div>
+                  <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Relación de variables</p>
+                  <h3 className="mt-2 font-display text-2xl">Área frente a confianza</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">Cada punto corresponde a una detección con ambas medidas válidas.</p>
+                </div>
+                <label className="flex min-h-10 cursor-pointer items-center gap-2 border border-[var(--line-strong)] px-3 py-2 text-xs">
+                  <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={escalaLog} onChange={(event) => setEscalaLog(event.target.checked)} />
+                  Escala logarítmica del área
+                </label>
+              </div>
+              <div className="mt-5 border-t border-[var(--line)] pt-4">
+                <Dispersion data={scatter} logaritmica={escalaLog && areas.length > 1 && Math.min(...areas) !== Math.max(...areas)} />
+              </div>
+              <p className="mt-3 text-[11px] text-[var(--ink-soft)]">{scatter.length} pares área–confianza disponibles.</p>
             </section>
-            <section className="border border-[var(--line-strong)] p-5">
-              <h2 className="font-display text-xl">Distribución de áreas</h2>
-              <p className="mt-1 text-xs text-[var(--ink-soft)]">{tieneMascaras ? "Áreas segmentadas cuando hay máscara y áreas de caja en las demás detecciones." : "Área de las cajas; intervalos calculados con las detecciones."}</p>
-              <Histograma data={areaBars} label="Distribución de áreas de cajas detectadas" color="#c08a3e" />
-            </section>
+
+            <div className="grid gap-5 lg:grid-cols-2">
+              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
+                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Clasificación / Forma</p>
+                <h3 className="mt-2 font-display text-2xl">Tipos detectados</h3>
+                <div className="mt-6 space-y-5">
+                  {tipos.map((item) => <div key={item.clase}>
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                      <span className="font-medium">{titleCase(item.clase)}</span>
+                      <span className="font-mono-sci text-xs tabular-nums">{item.cantidad} / {Math.round(item.cantidad / particles.length * 100)} %</span>
+                    </div>
+                    <div className="mt-2 h-1.5 bg-[var(--paper-soft)]" role="img" aria-label={`${titleCase(item.clase)}: ${item.cantidad} detecciones`}>
+                      <div className="h-full bg-[var(--petrol)]" style={{ width: String(item.cantidad / particles.length * 100) + "%" }} />
+                    </div>
+                  </div>)}
+                </div>
+                <p className="mt-6 border-t border-[var(--line)] pt-4 text-[11px] leading-relaxed text-[var(--ink-soft)]">Clasificación morfológica generada por el modelo.</p>
+              </section>
+              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
+                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Clasificación / Color</p>
+                <h3 className="mt-2 font-display text-2xl">Colores de partículas</h3>
+                <div className="mt-6 flex flex-wrap gap-2">
+                  {colores.length ? colores.map((item) =>
+                    <span key={item.clase} className="border-b-2 border-[var(--line-strong)] bg-[var(--paper-soft)] px-3 py-2 text-xs">
+                      {titleCase(item.clase)} · <span className="font-mono-sci tabular-nums">{item.cantidad}</span>
+                    </span>,
+                  ) : <p className="text-sm text-[var(--ink-soft)]">Sin colores clasificados.</p>}
+                </div>
+                <p className="mt-6 border-t border-[var(--line)] pt-4 text-[11px] leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "RGB medido en la máscara cuando está disponible; las detecciones sin máscara usan la caja y pueden incluir fondo." : "Sin máscaras: estimación RGB aproximada que puede incluir fondo dentro de la caja."}</p>
+              </section>
+            </div>
           </div>
+        ) : <p className="border-l-2 border-[var(--line-strong)] bg-[var(--paper-soft)] px-6 py-8 text-sm">El análisis no registró detecciones.</p>}
+      </section>
 
-          <section className="mt-5 border border-[var(--line-strong)] p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="font-display text-xl">Área frente a confianza</h2>
-                <p className="mt-1 text-xs text-[var(--ink-soft)]">Cada punto es una detección del modelo.</p>
-              </div>
-              <label className="flex cursor-pointer items-center gap-2 text-xs">
-                <input type="checkbox" checked={escalaLog} onChange={(event) => setEscalaLog(event.target.checked)} />
-                Escala logarítmica del área
-              </label>
-            </div>
-            <Dispersion data={scatter} logaritmica={escalaLog && areas.length > 1 && Math.min(...areas) !== Math.max(...areas)} />
-          </section>
+      <section aria-label="Notas metodológicas" className="mt-14 border-t-2 border-[var(--ink)] py-7">
+        <div className="grid gap-5 md:grid-cols-[minmax(0,220px)_minmax(0,1fr)] md:gap-10">
+          <div>
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">05 / Interpretación</p>
+            <h2 className="mt-2 font-display text-2xl">Notas metodológicas</h2>
+          </div>
+          <div className="grid gap-5 text-xs leading-[1.8] text-[var(--ink-soft)] sm:grid-cols-2">
+            <p><strong className="font-semibold text-[var(--ink)]">Alcance.</strong> Las detecciones y clasificaciones son resultados del modelo de visión computacional; no constituyen confirmación química del material.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja, según los datos disponibles.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de píxeles de la máscara cuando se dispone de segmentación y, en otro caso, del recorte de caja, que puede incluir fondo.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Integridad.</strong> Los valores no disponibles se indican con «—». Las exportaciones conservan las referencias del lote y los identificadores de los análisis.</p>
+          </div>
+        </div>
+      </section>
 
-          <section className="mt-5 grid gap-5 lg:grid-cols-2">
-            <div className="border border-[var(--line-strong)] p-5">
-              <h2 className="font-display text-xl">Tipos detectados</h2>
-              <div className="mt-5 space-y-4">
-                {tipos.map((item) => <div key={item.clase}>
-                  <div className="flex justify-between text-sm"><span>{titleCase(item.clase)}</span><span className="font-mono-sci">{item.cantidad} ({Math.round(item.cantidad / particles.length * 100)} %)</span></div>
-                  <div className="mt-1 h-2 bg-[var(--paper-soft)]"><div className="h-full bg-[var(--petrol)]" style={{ width: String(item.cantidad / particles.length * 100) + "%" }} /></div>
-                </div>)}
-              </div>
-            </div>
-            <div className="border border-[var(--line-strong)] p-5">
-              <h2 className="font-display text-xl">Colores de partículas</h2>
-              <div className="mt-5 flex flex-wrap gap-2">
-                {colores.map((item) => <span key={item.clase} className="border border-[var(--line)] px-3 py-2 text-xs">{titleCase(item.clase)} · {item.cantidad}</span>)}
-              </div>
-              <p className="mt-4 text-xs text-[var(--ink-soft)]">{tieneMascaras ? "Con máscara YOLO: promedio RGB de los píxeles de cada partícula, excluyendo el fondo." : "Sin máscaras: estimación RGB aproximada que puede incluir fondo dentro de la caja."}</p>
-            </div>
-          </section>
-        </>
-      ) : <p className="mt-9 border border-[var(--line)] p-6 text-sm">El análisis no registró detecciones.</p>}
-
-      <p className="mt-5 text-right font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]">
-        Colecta: {formatDate(first.muestra.fecha_colecta)} · Análisis: {formatDate(first.fecha_analisis, true)}
-      </p>
-    </div>
+      <footer className="flex flex-wrap justify-between gap-3 border-t border-[var(--line-strong)] py-4 font-mono-sci text-[10px] uppercase tracking-[0.1em] text-[var(--ink-soft)]">
+        <span>Dataset {loadedDatasetId ? `#${loadedDatasetId}` : "no verificado"} · Muestra #{first.muestra.id_muestra}</span>
+        <span>Colecta: {formatDate(first.muestra.fecha_colecta)} · Análisis: {formatDate(first.fecha_analisis, true)}</span>
+      </footer>
+    </article>
   );
 }
