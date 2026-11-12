@@ -26,5 +26,20 @@ export default defineConfig({
   },
   test: {
     include: ["src/**/*.test.{ts,tsx}"],
+    coverage: {
+      provider: "v8",
+      // Mantener también los reportes JSON/Clover ya usados por el proyecto.
+      reporter: ["text", "html", "lcov", "json", "clover"],
+      // Medir el código de la aplicación, sin scripts de mantenimiento ni
+      // componentes UI genéricos que no representan lógica de negocio propia.
+      include: ["src/**/*.{ts,tsx}"],
+      exclude: [
+        "src/**/*.test.{ts,tsx}",
+        "src/**/*.d.ts",
+        "src/components/ui/**",
+        "src/main.tsx",
+        "src/App.tsx",
+      ],
+    },
   },
 });
