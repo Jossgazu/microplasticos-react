@@ -667,14 +667,12 @@ export async function descargarResultadosCsv(filters: { analisis?: number; muest
 /** Descarga el PDF renderizado por Django, autenticado mediante fetchApi.
  * No se reciben URLs externas ni se exponen los JWT en enlaces de descarga.
  */
-export async function descargarReportePdf({ analisisIds }: { analisisIds: number[] }): Promise<void> {
-  if (!Array.isArray(analisisIds) || !analisisIds.length ||
-      analisisIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
-    throw new ApiError("Selecciona al menos un análisis válido para exportar el PDF.", 400);
+export async function descargarReportePdf({ datasetId }: { datasetId: number }): Promise<void> {
+  if (!Number.isSafeInteger(datasetId) || datasetId <= 0) {
+    throw new ApiError("Selecciona un dataset válido para exportar el PDF.", 400);
   }
 
-  const params = new URLSearchParams({ analisis_ids: analisisIds.join(",") });
-  const response = await fetchApi("/resultados/exportar/pdf/?" + params.toString(), {
+  const response = await fetchApi("/datasets-analisis/" + datasetId + "/reporte/pdf/", {
     cache: "no-store",
     headers: { Accept: "application/pdf" },
   });
@@ -693,9 +691,7 @@ export async function descargarReportePdf({ analisisIds }: { analisisIds: number
   const anchor = document.createElement("a");
   try {
     anchor.href = url;
-    anchor.download = analisisIds.length === 1
-      ? "reporte_analisis_" + analisisIds[0] + ".pdf"
-      : "reporte_analisis_seleccionados.pdf";
+    anchor.download = "microplastscan-dataset-" + datasetId + ".pdf";
     document.body.appendChild(anchor);
     anchor.click();
   } finally {

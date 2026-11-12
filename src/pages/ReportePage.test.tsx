@@ -95,15 +95,40 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByLabelText("Confianza < 0,40")).toBeTruthy();
   });
 
-  it("exporta CSV y descarga PDF de los mismos IDs seleccionados sin llamar a imprimir", async () => {
+  it("exporta CSV por IDs de análisis y descarga un solo PDF por el dataset de todas las imágenes", async () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
     render(<ReportePage analysisIds={[110, 111]} />);
     await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
-    await waitFor(() => expect(exportarPdf).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 18 }));
+    expect(obtener).toHaveBeenCalledWith(110);
+    expect(obtener).toHaveBeenCalledWith(111);
     expect(print).not.toHaveBeenCalled();
+  });
+
+  it("usa id_muestra del DTO, no el id_analisis, al descargar un reporte de una imagen", async () => {
+    obtener.mockResolvedValue(analysis(902));
+    render(<ReportePage analysisIds={[902]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 18 }));
+    expect(exportar).not.toHaveBeenCalled();
+  });
+
+  it("muestra el error 406 del backend y permite intentar la exportación otra vez", async () => {
+    const { ApiError } = await import("../lib/api");
+    exportarPdf.mockRejectedValueOnce(new ApiError("No se pudo negociar el PDF.", 406));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo negociar el PDF."));
+    expect(screen.getByRole("button", { name: "Exportar PDF" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledTimes(2));
+    expect(exportarPdf).toHaveBeenLastCalledWith({ datasetId: 18 });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("muestra progreso, evita doble exportación y restablece los botones al descargar PDF", async () => {

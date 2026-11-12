@@ -67,18 +67,18 @@ function expectAuthorizedRequest(expectedPath: string) {
   expect(new Headers(options.headers).get("Accept")).toBe("application/pdf");
 }
 
-describe("descargarReportePdf: descarga real autenticada y sin URLs arbitrarias", () => {
-  it("genera PDF de un único análisis con un nombre seguro y limpia el ObjectURL", async () => {
+describe("descargarReportePdf: PDF de dataset autenticado y sin URLs arbitrarias", () => {
+  it("descarga el PDF del dataset con nombre estable y limpia el ObjectURL", async () => {
     vi.useFakeTimers();
     mockFetch().mockResolvedValueOnce(pdfResponse());
 
-    await descargarReportePdf({ analisisIds: [19] });
+    await descargarReportePdf({ datasetId: 19 });
 
-    expectAuthorizedRequest("/api/v1/resultados/exportar/pdf/?analisis_ids=19");
+    expectAuthorizedRequest("/api/v1/datasets-analisis/19/reporte/pdf/");
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect((createObjectURL.mock.calls[0][0] as Blob).size).toBeGreaterThan(0);
     expect(click).toHaveBeenCalledTimes(1);
-    expect(click.mock.instances[0].download).toBe("reporte_analisis_19.pdf");
+    expect(click.mock.instances[0].download).toBe("microplastscan-dataset-19.pdf");
     expect(click.mock.instances[0].href).toBe("blob:pdf-test");
     expect(document.querySelectorAll('a[href="blob:pdf-test"]')).toHaveLength(0);
 
@@ -86,34 +86,38 @@ describe("descargarReportePdf: descarga real autenticada y sin URLs arbitrarias"
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:pdf-test");
   });
 
-  it("serializa varios IDs exclusivamente en la ruta fija autenticada y asigna nombre consolidado", async () => {
+  it("hace una sola petición al dataset, sin query analisis_ids ni enlaces externos", async () => {
     vi.useFakeTimers();
     mockFetch().mockResolvedValueOnce(pdfResponse());
 
-    await descargarReportePdf({ analisisIds: [1, 2, 31] });
+    await descargarReportePdf({ datasetId: 31 });
 
-    expectAuthorizedRequest("/api/v1/resultados/exportar/pdf/?analisis_ids=1%2C2%2C31");
-    expect(click.mock.instances[0].download).toBe("reporte_analisis_seleccionados.pdf");
+    expectAuthorizedRequest("/api/v1/datasets-analisis/31/reporte/pdf/");
+    expect(mockFetch().mock.calls[0][0]).not.toContain("analisis_ids");
+    expect(mockFetch().mock.calls[0][0]).not.toContain("?");
+    expect(click.mock.instances[0].download).toBe("microplastscan-dataset-31.pdf");
     await vi.advanceTimersByTimeAsync(1000);
     expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:pdf-test");
   });
 
   it.each([
-    [],
-    [0],
-    [-1],
-    [1, 2.4],
-    [Number.NaN],
-    [Number.POSITIVE_INFINITY],
-    [Number.MAX_SAFE_INTEGER + 1],
-  ].map((ids) => ({ ids })))("rechaza IDs inválidos sin efectuar ninguna petición ni iniciar descarga: $ids", async ({ ids }) => {
-    await expect(descargarReportePdf({ analisisIds: ids })).rejects.toBeInstanceOf(ApiError);
+    { datasetId: 0 },
+    { datasetId: -1 },
+    { datasetId: 2.4 },
+    { datasetId: Number.NaN },
+    { datasetId: Number.POSITIVE_INFINITY },
+    { datasetId: Number.MAX_SAFE_INTEGER + 1 },
+    { datasetId: undefined as unknown as number },
+    { datasetId: "1,2" as unknown as number },
+    { datasetId: [1, 2] as unknown as number },
+  ])("rechaza datasetId inválido sin efectuar petición ni descarga: $datasetId", async ({ datasetId }) => {
+    await expect(descargarReportePdf({ datasetId })).rejects.toBeInstanceOf(ApiError);
     expect(mockFetch()).not.toHaveBeenCalled();
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(click).not.toHaveBeenCalled();
   });
 
-  it.each([401, 403, 404, 500])("ante HTTP %i propaga el error sin abrir ni descargar PDF", async (status) => {
+  it.each([401, 403, 404, 406, 500])("ante HTTP %i con JSON propaga error sin abrir ni descargar PDF", async (status) => {
     mockFetch().mockResolvedValueOnce(new Response(
       JSON.stringify({ success: false, status, error: "Exportación denegada" }),
       { status, headers: { "Content-Type": "application/json" } },
@@ -126,7 +130,8 @@ describe("descargarReportePdf: descarga real autenticada y sin URLs arbitrarias"
       });
     }
 
-    await expect(descargarReportePdf({ analisisIds: [10] })).rejects.toBeInstanceOf(ApiError);
+    await expect(descargarReportePdf({ datasetId: 10 })).rejects.toBeInstanceOf(ApiError);
+    if (status !== 401) expectAuthorizedRequest("/api/v1/datasets-analisis/10/reporte/pdf/");
     expect(createObjectURL).not.toHaveBeenCalled();
     expect(click).not.toHaveBeenCalled();
   });
@@ -137,7 +142,7 @@ describe("descargarReportePdf: descarga real autenticada y sin URLs arbitrarias"
       headers: { "Content-Type": "text/html" },
     }));
 
-    await expect(descargarReportePdf({ analisisIds: [10] })).rejects.toMatchObject({
+    await expect(descargarReportePdf({ datasetId: 10 })).rejects.toMatchObject({
       name: "ApiError",
       status: 502,
     });
@@ -151,7 +156,7 @@ describe("descargarReportePdf: descarga real autenticada y sin URLs arbitrarias"
       headers: { "Content-Type": "application/pdf" },
     }));
 
-    await expect(descargarReportePdf({ analisisIds: [10] })).rejects.toMatchObject({
+    await expect(descargarReportePdf({ datasetId: 10 })).rejects.toMatchObject({
       name: "ApiError",
       status: 502,
     });
@@ -164,7 +169,7 @@ describe("descargarReportePdf: descarga real autenticada y sin URLs arbitrarias"
     mockFetch().mockResolvedValueOnce(pdfResponse());
     click.mockImplementationOnce(() => { throw new Error("clic no disponible"); });
 
-    await expect(descargarReportePdf({ analisisIds: [8] })).rejects.toThrow("clic no disponible");
+    await expect(descargarReportePdf({ datasetId: 8 })).rejects.toThrow("clic no disponible");
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll('a[href="blob:pdf-test"]')).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(1000);

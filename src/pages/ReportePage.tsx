@@ -144,7 +144,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setExporting("pdf");
     setError("");
     try {
-      await descargarReportePdf({ analisisIds: analysisIds });
+      await descargarReportePdf({ datasetId: first.muestra.id_muestra });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el PDF.");
     } finally {
