@@ -7,7 +7,7 @@ import { usePaginaDataset } from "../hooks/useDatasetQueries";
 type Props = {
   onNavigate: (view: AppView) => void;
   onOpenAnalysis: (id: number) => void;
-  onOpenGroup: (ids: number[]) => void;
+  onOpenGroup: (datasetId: number) => void;
 };
 
 const fechaMesActual = () => {
@@ -45,7 +45,7 @@ export default function PanelPage({ onNavigate, onOpenAnalysis, onOpenGroup }: P
       )}
       <div className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] sm:grid-cols-3" aria-busy={loading}>
         {[
-          { value: pageMes ? String(pageMes.count) : "…", label: "Muestras recolectadas este mes" },
+          { value: pageMes ? String(pageMes.count) : "…", label: "Datasets con colecta este mes" },
           { value: page ? String(page.count) : "…", label: "Datasets de análisis" },
           { value: page ? String(imagenesRecientes) : "…", label: "Imágenes en los 5 datasets recientes" },
         ].map((kpi) => (
@@ -66,7 +66,7 @@ export default function PanelPage({ onNavigate, onOpenAnalysis, onOpenGroup }: P
         <div className="mt-5 space-y-4">
           {loading && <p className="px-5 py-8 text-sm text-[var(--ink-soft)]">Consultando actividad real…</p>}
           {!loading && recientes.length === 0 && <p className="border border-[var(--line-strong)] px-5 py-8 text-sm text-[var(--ink-soft)]">Todavía no hay datasets. Registra una muestra y carga imágenes para comenzar.</p>}
-          {recientes.map((dataset) => <GrupoAnalisis key={dataset.id_muestra} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
+          {recientes.map((dataset) => <GrupoAnalisis key={dataset.id_dataset} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
         </div>
       </section>
 

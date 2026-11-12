@@ -15,7 +15,7 @@ const ETIQUETAS_ESTADOS: Record<string, string> = {
 type Filters = { desde: string; hasta: string; estado: string; codigo: string };
 type Props = {
   onOpenAnalysis: (id: number) => void;
-  onOpenGroup: (ids: number[]) => void;
+  onOpenGroup: (datasetId: number) => void;
 };
 
 export default function HistorialPage({ onOpenAnalysis, onOpenGroup }: Props) {
@@ -75,7 +75,7 @@ export default function HistorialPage({ onOpenAnalysis, onOpenGroup }: Props) {
         eyebrow="Historial de análisis"
         title="Tus datasets"
         accent="de análisis"
-        description="Cada dataset corresponde a una muestra con hasta 20 imágenes. Abre un lote para explorar sus resultados individuales."
+        description="Cada carga crea un dataset independiente de hasta 20 imágenes; una misma muestra puede tener varios lotes."
         actions={<button type="button" onClick={() => void exportCsv()} disabled={exporting} className={btnGhost}>{exporting ? "Generando…" : exported ? "CSV descargado ✓" : "Exportar análisis CSV"}</button>}
       />
 
@@ -112,7 +112,7 @@ export default function HistorialPage({ onOpenAnalysis, onOpenGroup }: Props) {
         <div className="mt-4 space-y-4">
           {loading && !resultado && <p role="status" className="border border-[var(--line-strong)] px-5 py-10 text-center text-sm text-[var(--ink-soft)]">Consultando datasets…</p>}
           {!loading && rows.length === 0 && <p className="border border-[var(--line-strong)] px-5 py-10 text-center text-sm text-[var(--ink-soft)]">No hay datasets que coincidan con los filtros.</p>}
-          {rows.map((dataset) => <GrupoAnalisis key={dataset.id_muestra} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
+          {rows.map((dataset) => <GrupoAnalisis key={dataset.id_dataset} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
         </div>
         <div className="mt-4 flex items-center justify-between border border-[var(--line)] px-5 py-3.5">
           <p className="font-mono-sci text-[10px] uppercase tracking-[0.16em] text-[var(--ink-soft)]">Página {page} de {totalPages} · {resultado?.count ?? 0} dataset(s)</p>

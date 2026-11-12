@@ -5,12 +5,13 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, exportar, exportarPdf } = vi.hoisted(() => ({
-  obtener: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
+const { obtener, obtenerDataset, exportar, exportarPdf } = vi.hoisted(() => ({
+  obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
-  obtenerAnalisis: obtener, descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf,
+  obtenerAnalisis: obtener, obtenerDatasetAnalisis: obtenerDataset,
+  descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf,
 }));
 vi.mock("../components/ReportCharts", () => ({
   Dispersion: () => <div data-testid="dispersion">Gráfico de dispersión</div>,
@@ -39,6 +40,7 @@ const baseParticle: Particula = {
 function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
   return {
     id_analisis: id,
+    id_dataset: 87,
     muestra: { id_muestra: 18, codigo: "QA-18", fecha_colecta: "2026-11-10", punto_monitoreo: "Moquegua" },
     modelo_version: "bestv2-qa", id_tarea: null, fecha_analisis: "2026-11-10T13:00:00Z",
     ruta_imagen_original: `/api/v1/private-media/analisis/${id}/original/`,
@@ -51,8 +53,12 @@ function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
 }
 
 beforeEach(() => {
-  obtener.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
+  obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
   obtener.mockImplementation(async (id: number) => analysis(id));
+  obtenerDataset.mockImplementation(async (id: number) => ({
+    id_dataset: id, id_muestra: 18,
+    analisis: [110, 111, 902].map((item) => ({ id_analisis: item, estado: "COMPLETADO" })),
+  }));
   exportar.mockResolvedValue(undefined);
   exportarPdf.mockResolvedValue(undefined);
 });
@@ -63,6 +69,54 @@ describe("reporte de análisis y exportación CP-08", () => {
   it("informa falta de selección sin llamar a la API", async () => {
     render(<ReportePage analysisIds={[]} />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se seleccionó ningún análisis"));
+    expect(obtener).not.toHaveBeenCalled();
+  });
+
+  it("la ruta canónica carga SOLO las imágenes del dataset, incluso cuando la muestra tiene otros lotes", async () => {
+    obtenerDataset.mockResolvedValue({
+      id_dataset: 87, id_muestra: 18,
+      analisis: [
+        { id_analisis: 110, estado: "COMPLETADO" },
+        { id_analisis: 112, estado: "EN_PROCESO" },
+        { id_analisis: 113, estado: "ERROR" },
+        { id_analisis: 111, estado: "COMPLETADO" },
+      ],
+    });
+    render(<ReportePage datasetId={87} />);
+    await screen.findByText("QA-18");
+    expect(obtenerDataset).toHaveBeenCalledExactlyOnceWith(87, false);
+    expect(obtener.mock.calls.map(([id]) => id)).toEqual([110, 111]);
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
+  });
+
+  it("la vista admin consulta detalles del dataset por ruta administrativa", async () => {
+    render(<ReportePage datasetId={87} admin />);
+    await screen.findByText("QA-18");
+    expect(obtenerDataset).toHaveBeenCalledWith(87, true);
+  });
+
+  it("rechaza enlaces antiguos que mezclen dos datasets de una MISMA muestra", async () => {
+    obtener.mockImplementation(async (id: number) =>
+      id === 111 ? { ...analysis(id), id_dataset: 88 } : analysis(id));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent)
+      .toContain("análisis de distintos datasets"));
+    expect(exportar).not.toHaveBeenCalled();
+    expect(exportarPdf).not.toHaveBeenCalled();
+    expect(obtenerDataset).not.toHaveBeenCalled();
+  });
+
+  it("rechaza un detalle de dataset con identificador contradictorio antes de usar sus análisis", async () => {
+    obtenerDataset.mockResolvedValue({
+      id_dataset: 88, id_muestra: 18,
+      analisis: [{ id_analisis: 110, estado: "COMPLETADO" }],
+    });
+    render(<ReportePage datasetId={87} />);
+    await waitFor(() => expect(screen.getByRole("alert").textContent)
+      .toContain("dataset incorrecto"));
     expect(obtener).not.toHaveBeenCalled();
   });
 
@@ -102,18 +156,18 @@ describe("reporte de análisis y exportación CP-08", () => {
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
-    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 18 }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
     expect(obtener).toHaveBeenCalledWith(110);
     expect(obtener).toHaveBeenCalledWith(111);
     expect(print).not.toHaveBeenCalled();
   });
 
-  it("usa id_muestra del DTO, no el id_analisis, al descargar un reporte de una imagen", async () => {
+  it("usa id_dataset del DTO, distinto de id_muestra e id_analisis, al descargar una imagen", async () => {
     obtener.mockResolvedValue(analysis(902));
     render(<ReportePage analysisIds={[902]} />);
     await screen.findByText("QA-18");
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
-    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 18 }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
     expect(exportar).not.toHaveBeenCalled();
   });
 
@@ -127,7 +181,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByRole("button", { name: "Exportar PDF" }).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
     await waitFor(() => expect(exportarPdf).toHaveBeenCalledTimes(2));
-    expect(exportarPdf).toHaveBeenLastCalledWith({ datasetId: 18 });
+    expect(exportarPdf).toHaveBeenLastCalledWith({ datasetId: 87 });
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 

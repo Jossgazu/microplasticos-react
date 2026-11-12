@@ -94,7 +94,7 @@ function mensajeErrorOperacion(reason: unknown, operacion: "editar" | "eliminar"
 
 type Props = {
   onOpenAnalysis: (id: number) => void;
-  onOpenGroup: (ids: number[]) => void;
+  onOpenGroup: (datasetId: number) => void;
 };
 
 export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup }: Props) {
@@ -138,7 +138,7 @@ export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup 
   const abrirEdicion = (dataset: DatasetAnalisis) => {
     setFeedback(null);
     setDeleting(null);
-    setEditing({ id: dataset.id_muestra, original: dataset.codigo, valores: camposDataset(dataset) });
+    setEditing({ id: dataset.id_dataset, original: dataset.codigo, valores: camposDataset(dataset) });
   };
 
   const editarCampo = (campo: keyof Campos, valor: string) => {
@@ -183,7 +183,7 @@ export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup 
     const objetivo = deleting;
     setFeedback(null);
     try {
-      const resultado = await eliminar.mutateAsync(objetivo.id_muestra);
+      const resultado = await eliminar.mutateAsync(objetivo.id_dataset);
       setDeleting(null);
       setConfirmacion("");
       // Si se elimina el único registro de la página, regresar a la anterior.
@@ -240,14 +240,14 @@ export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup 
       {loading && !pageData && <p role="status" className="border border-[var(--line-strong)] p-8 text-center text-sm text-[var(--ink-soft)]">Consultando datasets…</p>}
       {!loading && !pageData?.results.length && <p className="border border-[var(--line-strong)] p-8 text-center text-sm text-[var(--ink-soft)]">No se encontraron datasets.</p>}
       {pageData?.results.map((dataset) => (
-        <div key={dataset.id_muestra} className="border border-[var(--line-strong)]">
+        <div key={dataset.id_dataset} className="border border-[var(--line-strong)]">
           <GrupoAnalisis dataset={dataset} admin onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />
           <div className="flex flex-wrap justify-end gap-3 border-t border-[var(--line)] bg-[var(--paper)] px-5 py-3">
             <button type="button" className={btnGhost} disabled={pendiente} onClick={() => abrirEdicion(dataset)} aria-label={`Editar dataset ${dataset.codigo}`}>Editar datos</button>
             <button type="button" className="min-h-11 border border-[var(--coral)] px-4 py-2 text-xs text-[var(--coral)] transition-colors hover:bg-[var(--coral)] hover:text-[var(--paper)] disabled:opacity-40"
               disabled={pendiente} onClick={() => abrirEliminacion(dataset)} aria-label={`Eliminar dataset ${dataset.codigo}`}>Eliminar dataset</button>
           </div>
-          {editing?.id === dataset.id_muestra && (
+          {editing?.id === dataset.id_dataset && (
             <form onSubmit={(event) => void guardarEdicion(event)} className="border-t border-[var(--line-strong)] bg-[var(--paper-soft)] p-5" aria-label={`Editar datos de ${dataset.codigo}`}>
               <h2 className="font-display text-xl">Editar dataset «{editing.original}»</h2>
               <p className="mt-2 text-xs text-[var(--ink-soft)]">Propietario: {dataset.usuario?.nombre_completo || "Sin información"} · ID {dataset.usuario?.id_usuario ?? "—"}. Los análisis existentes se conservarán.</p>

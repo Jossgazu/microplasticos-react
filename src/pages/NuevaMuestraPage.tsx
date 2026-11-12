@@ -36,7 +36,7 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
     // Si el usuario tecleó antes de recibir el GET, no sobreescribir su borrador.
     void obtenerMuestra(id).then((guardada) => {
       if (!cancelled && editVersion.current === inicial) {
-        onChange(muestraAFormulario(guardada));
+        onChange({ ...muestraAFormulario(guardada), id_dataset: sampleRef.current.id_dataset });
       }
     }).catch(() => {
       // El PATCH mostrará un error si la muestra fue eliminada en otra sesión.
@@ -103,8 +103,8 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
       const guardada = sample.id_muestra
         ? await actualizarMuestra(sample.id_muestra, datos)
         : await crearMuestra(datos);
-      invalidarDatasetsAnalisis(guardada.id_muestra);
-      onChange(muestraAFormulario(guardada));
+      invalidarDatasetsAnalisis();
+      onChange({ ...muestraAFormulario(guardada), id_dataset: sample.id_dataset });
       onNavigate("cargar");
     } catch (reason) {
       setErrors([reason instanceof ApiError ? reason.message : "No se pudieron guardar los datos de la muestra."]);

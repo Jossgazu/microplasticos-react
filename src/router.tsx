@@ -21,13 +21,20 @@ const historialRoute = createPage("/historial");
 const reporteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reporte",
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (search: Record<string, unknown>): { ids?: string; dataset?: string } => ({
     // TanStack Router puede convertir ?ids=13 a Number(13) al parsear la URL.
     ids: typeof search.ids === "string"
-      ? search.ids
+      ? search.ids || undefined
       : typeof search.ids === "number" && Number.isSafeInteger(search.ids) && search.ids > 0
         ? String(search.ids)
-        : "",
+        : undefined,
+    // Forma canónica: la ruta del dataset, no la lista completa de análisis.
+    dataset: typeof search.dataset === "number" && Number.isSafeInteger(search.dataset) && search.dataset > 0
+      ? String(search.dataset)
+      : typeof search.dataset === "string" && /^\d+$/.test(search.dataset) &&
+          Number.isSafeInteger(Number(search.dataset)) && Number(search.dataset) > 0
+        ? search.dataset
+        : undefined,
   }),
   component: () => null,
 });
@@ -53,8 +60,7 @@ const routeTree = rootRoute.addChildren([
 export const router = createRouter({
   routeTree,
   defaultPreload: "intent",
-  // El único parámetro de consulta de la aplicación es una lista plana de
-  // identificadores. Preservar "13" como texto evita URLs JSON con %22.
+  // Las URLs canónicas usan dataset; ids permanece solo por compatibilidad.
   parseSearch: parseSearchWith((value) => value),
   stringifySearch: stringifySearchWith((value) => String(value)),
 });

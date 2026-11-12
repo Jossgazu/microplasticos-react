@@ -77,11 +77,13 @@ function setup(options: { fileCount?: number; initial?: BatchResult[] } = {}) {
   const sample = {
     ...EMPTY_SAMPLE,
     id_muestra: 37,
+    id_dataset: 737,
     codigo: "LOTE-37",
     fecha: "2026-11-11",
     punto: "Moquegua",
   };
   const onComplete = vi.fn();
+  const onNewBatch = vi.fn();
   const onNavigate = vi.fn();
   if (options.initial) leer.mockReturnValue(options.initial);
   const view = render(
@@ -90,10 +92,11 @@ function setup(options: { fileCount?: number; initial?: BatchResult[] } = {}) {
       images={images}
       channel="BLANCO"
       onComplete={onComplete}
+      onNewBatch={onNewBatch}
       onNavigate={onNavigate}
     />,
   );
-  return { ...view, sample, images, onComplete, onNavigate };
+  return { ...view, sample, images, onComplete, onNewBatch, onNavigate };
 }
 
 async function esperarFin(total: number) {
@@ -125,24 +128,38 @@ afterEach(() => {
 });
 
 describe("ProgresoPage — envíos y reanudación segura", () => {
+  it("solo permite crear otro dataset de la misma muestra al finalizar el lote actual", async () => {
+    const pending = deferred<Analisis>();
+    ejecutar.mockReturnValueOnce(pending.promise);
+    const app = setup();
+    expect(screen.getByRole("button", { name: "Nuevo lote de esta muestra" }).hasAttribute("disabled")).toBe(true);
+    pending.resolve(analisis(930));
+    await esperarFin(1);
+    const next = screen.getByRole("button", { name: "Nuevo lote de esta muestra" });
+    expect(next.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(next);
+    expect(app.onNewBatch).toHaveBeenCalledTimes(1);
+    expect(app.onComplete).not.toHaveBeenCalled();
+  });
+
   it("guarda el lote, completa un POST inmediato y abre reporte solo con IDs confirmados", async () => {
     const app = setup();
-    expect(leer).toHaveBeenCalledWith(37, ["archivo-1"]);
+    expect(leer).toHaveBeenCalledWith(37, ["archivo-1"], 737);
     expect(screen.getByRole("progressbar", { name: "Progreso del análisis" }).getAttribute("aria-valuenow")).toBe("0");
     await esperarFin(1);
 
     expect(ejecutar).toHaveBeenCalledTimes(1);
-    expect(ejecutar).toHaveBeenCalledWith(37, app.images[0].file, "BLANCO", expect.any(AbortSignal));
+    expect(ejecutar).toHaveBeenCalledWith(37, app.images[0].file, "BLANCO", 737, expect.any(AbortSignal));
     expect(seguir).not.toHaveBeenCalled(); // 201 terminal: no polling.
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100");
     expect(screen.getByText("3 partículas")).toBeTruthy();
-    expect(invalidar).toHaveBeenCalledWith(37);
+    expect(invalidar).toHaveBeenCalledWith(737);
     await waitFor(() => expect(guardar).toHaveBeenCalledWith(
-      37, ["archivo-1"], [expect.objectContaining({ state: "completada", analysis: expect.objectContaining({ id_analisis: 137 }) })],
+      37, ["archivo-1"], 737, [expect.objectContaining({ state: "completada", analysis: expect.objectContaining({ id_analisis: 137 }) })],
     ));
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte (1)" }));
     expect(app.onComplete).toHaveBeenCalledTimes(1);
-    expect(app.onComplete).toHaveBeenCalledWith([137]);
+    expect(app.onComplete).toHaveBeenCalledWith(737);
   });
 
   it("202 en cola pasa a procesando y completada por polling sin reenviar POST", async () => {
@@ -197,7 +214,7 @@ describe("ProgresoPage — envíos y reanudación segura", () => {
     expect(screen.getByRole("button", { name: "Ver reporte (2)" }).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte (2)" }));
     expect(app.onComplete).toHaveBeenCalledTimes(1);
-    expect(app.onComplete).toHaveBeenCalledWith([801, 802]);
+    expect(app.onComplete).toHaveBeenCalledWith(737);
   });
 
   it("504 no se reintenta automáticamente; exige revisar Historial y confirmar antes de repetir POST", async () => {
@@ -238,11 +255,11 @@ describe("ProgresoPage — envíos y reanudación segura", () => {
     expect(seguir).toHaveBeenCalledTimes(1);
     expect(seguir).toHaveBeenCalledWith(701, expect.objectContaining({ onUpdate: expect.any(Function) }));
     expect(guardar).toHaveBeenCalledWith(
-      37, ["archivo-1"], [expect.objectContaining({ state: "completada", analysis: expect.objectContaining({ id_analisis: 701 }) })],
+      37, ["archivo-1"], 737, [expect.objectContaining({ state: "completada", analysis: expect.objectContaining({ id_analisis: 701 }) })],
     );
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte (1)" }));
     expect(app.onComplete).toHaveBeenCalledTimes(1);
-    expect(app.onComplete).toHaveBeenCalledWith([701]);
+    expect(app.onComplete).toHaveBeenCalledWith(737);
   });
 
   it("restaurar estado enviando sin ID lo marca como incierto y no vuelve a subirlo", async () => {
@@ -280,7 +297,7 @@ describe("ProgresoPage — envíos y reanudación segura", () => {
     expect(screen.getByRole("button", { name: "Ver reporte (1)" }).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte (1)" }));
     expect(app.onComplete).toHaveBeenCalledTimes(1);
-    expect(app.onComplete).toHaveBeenCalledWith([931]);
+    expect(app.onComplete).toHaveBeenCalledWith(737);
     expect(screen.getByRole("alert").textContent).toContain("El lote terminó con 1 error");
   });
 
@@ -289,7 +306,7 @@ describe("ProgresoPage — envíos y reanudación segura", () => {
     ejecutar.mockImplementationOnce(() => postPendiente.promise);
     const app = setup({ fileCount: 2 });
     await waitFor(() => expect(ejecutar).toHaveBeenCalledTimes(1));
-    const signal = ejecutar.mock.calls[0][3] as AbortSignal;
+    const signal = ejecutar.mock.calls[0][4] as AbortSignal;
     expect(signal.aborted).toBe(false);
 
     app.unmount();

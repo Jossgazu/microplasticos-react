@@ -35,19 +35,22 @@ type Props = {
   sample: SampleData;
   images: UploadedImage[];
   channel: string;
-  onComplete: (analysisIds: number[]) => void;
+  onComplete: (datasetId: number) => void;
+  onNewBatch?: () => void;
   onNavigate: (view: AppView) => void;
 };
 
-export default function ProgresoPage({ sample, images, channel, onComplete, onNavigate }: Props) {
+export default function ProgresoPage({ sample, images, channel, onComplete, onNewBatch, onNavigate }: Props) {
   const [results, setResults] = useState<ImageResult[]>(() =>
-    leerProgresoLote(sample.id_muestra || 0, images.map((item) => item.id)));
+    leerProgresoLote(sample.id_muestra || 0, images.map((item) => item.id), sample.id_dataset || 0));
   const [running, setRunning] = useState(true);
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (sample.id_muestra) guardarProgresoLote(sample.id_muestra, images.map((item) => item.id), results);
-  }, [images, results, sample.id_muestra]);
+    if (sample.id_muestra && sample.id_dataset) {
+      guardarProgresoLote(sample.id_muestra, images.map((item) => item.id), sample.id_dataset, results);
+    }
+  }, [images, results, sample.id_muestra, sample.id_dataset]);
 
   const updateResult = (index: number, next: ImageResult) => {
     setResults((current) => current.map((result, i) => (i === index ? next : result)));
@@ -82,8 +85,10 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
   const submitImage = async (index: number, signal: AbortSignal): Promise<Analisis | null> => {
     updateResult(index, { state: "enviando" });
     try {
-      if (!sample.id_muestra) throw new Error("La muestra no tiene un identificador válido.");
-      const analysis = await ejecutarAnalisis(sample.id_muestra, images[index].file, channel, signal);
+      if (!sample.id_muestra || !sample.id_dataset) {
+        throw new Error("La muestra no tiene un dataset válido.");
+      }
+      const analysis = await ejecutarAnalisis(sample.id_muestra, images[index].file, channel, sample.id_dataset, signal);
       if (signal.aborted) return null;
       if (!Number.isSafeInteger(analysis.id_analisis) || analysis.id_analisis <= 0) {
         throw new Error("El servidor no devolvió un identificador válido del análisis.");
@@ -134,10 +139,10 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         }
       });
       await Promise.all(workers);
-      if (!controller.signal.aborted) invalidarDatasetsAnalisis(sample.id_muestra);
+      if (!controller.signal.aborted) invalidarDatasetsAnalisis(sample.id_dataset);
       await Promise.all(monitors);
       if (!controller.signal.aborted) {
-        invalidarDatasetsAnalisis(sample.id_muestra);
+        invalidarDatasetsAnalisis(sample.id_dataset);
         setRunning(false);
       }
     };
@@ -174,7 +179,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
       }
     } finally {
       if (!signal.aborted) {
-        invalidarDatasetsAnalisis(sample.id_muestra);
+        invalidarDatasetsAnalisis(sample.id_dataset);
         setRunning(false);
       }
     }
@@ -289,7 +294,12 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNa
         <button type="button" onClick={() => onNavigate("panel")} className={btnGhost} disabled={running}>
           Volver al panel
         </button>
-        <button type="button" onClick={() => onComplete(analysisIds)} disabled={!allFinished || analysisIds.length === 0} className={btnPrimary}>
+        {onNewBatch && <button type="button" className={btnGhost}
+          disabled={running || !allFinished} onClick={onNewBatch}>
+          Nuevo lote de esta muestra
+        </button>}
+        <button type="button" onClick={() => onComplete(sample.id_dataset!)}
+          disabled={!allFinished || analysisIds.length === 0 || !sample.id_dataset} className={btnPrimary}>
           {running ? "Procesando…" : `Ver reporte (${analysisIds.length})`}
         </button>
       </div>

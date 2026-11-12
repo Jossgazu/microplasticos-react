@@ -18,6 +18,8 @@ type Props = {
   onImagesChange: (images: UploadedImage[]) => void;
   onNavigate: (view: AppView) => void;
   onStart: (channel: string) => void;
+  starting?: boolean;
+  onNewBatch?: () => void;
 };
 
 const MAX_FILES = 20;
@@ -26,7 +28,7 @@ const MAX_MB = 10;
 // para la inferencia ni lo detecta a partir de la imagen.
 const CANAL_LED_PREDETERMINADO = "BLANCO";
 
-export default function CargarImagenesPage({ sample, images, onImagesChange, onNavigate, onStart }: Props) {
+export default function CargarImagenesPage({ sample, images, onImagesChange, onNavigate, onStart, starting = false, onNewBatch }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
   const [error, setError] = useState("");
@@ -180,7 +182,11 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
 
       <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <button type="button" onClick={() => onNavigate("nueva")} className={btnGhost}>Volver a datos</button>
-        <button type="button" onClick={startAnalysis} className={btnPrimary}>Iniciar análisis real</button>
+        {sample.id_dataset && onNewBatch && <button type="button" className={btnGhost} disabled={starting}
+          onClick={onNewBatch}>Nuevo lote de esta muestra</button>}
+        <button type="button" onClick={startAnalysis} disabled={starting} className={btnPrimary}>
+          {starting ? "Preparando dataset…" : "Iniciar análisis real"}
+        </button>
       </div>
       <p className="mt-4 text-right text-xs italic text-[var(--ink-soft)]/80">
         El lote enviará hasta tres imágenes simultáneamente y consultará el estado de cada análisis hasta finalizar.

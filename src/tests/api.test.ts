@@ -182,7 +182,7 @@ describe("cliente API", () => {
     const fetchMock = vi.fn().mockResolvedValue(envelope(pending, 202));
     vi.stubGlobal("fetch", fetchMock);
 
-    const analysis = await ejecutarAnalisis(7, new File(["contenido"], "prueba.png", { type: "image/png" }), "BLANCO");
+    const analysis = await ejecutarAnalisis(7, new File(["contenido"], "prueba.png", { type: "image/png" }), "BLANCO", 707);
 
     expect(analysis.id_analisis).toBe(23);
     expect(analysis.estado).toBe("EN_COLA");

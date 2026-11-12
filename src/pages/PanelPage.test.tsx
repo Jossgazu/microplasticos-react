@@ -7,14 +7,14 @@ const { query } = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("../auth/context", () => ({ useAuth: () => ({ user: { id_usuario: 15, nombres: "Investigador", nombre_completo: "Investigador QA" } }) }));
 vi.mock("../hooks/useDatasetQueries", () => ({ usePaginaDataset: query }));
 vi.mock("../components/GrupoAnalisis", () => ({ default: ({ dataset, onOpenAnalysis, onOpenGroup }: {
-  dataset: { id_muestra: number; total_imagenes: number; codigo: string };
-  onOpenAnalysis: (id: number) => void; onOpenGroup: (ids: number[]) => void;
+  dataset: { id_dataset: number; id_muestra: number; total_imagenes: number; codigo: string };
+  onOpenAnalysis: (id: number) => void; onOpenGroup: (datasetId: number) => void;
 }) => <div data-testid="dataset">{dataset.codigo}
   <button onClick={() => onOpenAnalysis(77)}>Abrir imagen {dataset.id_muestra}</button>
-  <button onClick={() => onOpenGroup([77])}>Abrir reporte {dataset.id_muestra}</button>
+  <button onClick={() => onOpenGroup(dataset.id_dataset)}>Abrir reporte {dataset.id_muestra}</button>
 </div> }));
 
-const dataset = { id_muestra: 4, codigo: "QA-4", total_imagenes: 3 };
+const dataset = { id_dataset: 404, id_muestra: 4, codigo: "QA-4", total_imagenes: 3 };
 function setQuery(datasetCount: number, pending = false, error: Error | null = null) {
   query.mockImplementation((_user: number, _admin?: boolean, filters?: { fecha_desde?: string }) => ({
     data: pending ? undefined : {
@@ -40,7 +40,7 @@ describe("panel principal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Abrir reporte 4" }));
     expect(onNavigate.mock.calls).toEqual([["nueva"], ["historial"]]);
     expect(onOpenAnalysis).toHaveBeenCalledWith(77);
-    expect(onOpenGroup).toHaveBeenCalledWith([77]);
+    expect(onOpenGroup).toHaveBeenCalledWith(404);
   });
 
   it("presenta el estado vacío y deja registrar la primera muestra", () => {

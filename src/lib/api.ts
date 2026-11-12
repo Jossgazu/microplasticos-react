@@ -70,6 +70,9 @@ export type Particula = {
 
 export type Analisis = {
   id_analisis: number;
+  /** Identificador del lote DATASETM; distinto de muestra.id_muestra. */
+  id_dataset?: number | null;
+  fk_dataset?: number | null;
   muestra: Pick<Muestra, "id_muestra" | "codigo" | "punto_monitoreo" | "fecha_colecta">;
   modelo_version: string;
   id_tarea: string | null;
@@ -89,8 +92,8 @@ export type Analisis = {
   particulas: Particula[];
 };
 
-// Una Muestra representa un lote de imágenes. Los datasets ZIP para entrenar
-// modelos se gestionan por separado en /admin/datasets/.
+// DATASETM representa un lote de carga vinculado a una MUESTRA. Una muestra
+// puede contener varios datasets; los ZIP de entrenamiento son independientes.
 export type ImagenDatasetAnalisis = {
   id_analisis: number;
   fecha_analisis: string;
@@ -102,7 +105,9 @@ export type ImagenDatasetAnalisis = {
 };
 
 export type DatasetAnalisis = {
+  id_dataset: number;
   id_muestra: number;
+  nombre?: string;
   codigo: string;
   punto_monitoreo: string;
   latitud: string | null;
@@ -504,6 +509,25 @@ export function obtenerDatasetAnalisis(id: number, admin = false): Promise<Datas
   return apiRequest<DatasetAnalisisDetalle>(`${base}${id}/`);
 }
 
+export function crearDatasetAnalisis(input: { id_muestra: number; nombre?: string; clave_lote?: string }): Promise<DatasetAnalisis> {
+  if (!Number.isSafeInteger(input.id_muestra) || input.id_muestra <= 0) {
+    throw new ApiError("La muestra para el nuevo dataset no es válida.", 400);
+  }
+  if (input.clave_lote !== undefined &&
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.clave_lote)) {
+    throw new ApiError("La clave del lote no es válida.", 400);
+  }
+  const nombre = input.nombre?.trim();
+  return apiRequest<DatasetAnalisis>("/datasets-analisis/", {
+    method: "POST",
+    body: JSON.stringify({
+      id_muestra: input.id_muestra,
+      ...(nombre ? { nombre } : {}),
+      ...(input.clave_lote ? { clave_lote: input.clave_lote } : {}),
+    }),
+  });
+}
+
 /** Sólo administradores: modifica la muestra que agrupa las imágenes del dataset. */
 export type ActualizarDatasetAnalisisInput = Partial<Pick<
   MuestraInput,
@@ -528,6 +552,7 @@ export function actualizarDatasetAnalisisAdmin(
 }
 
 export type EliminacionDatasetAnalisisResultado = {
+  id_dataset: number;
   id_muestra: number;
   eliminado: boolean;
   analisis_eliminados: number;
@@ -577,9 +602,14 @@ export function obtenerReporte(id: number): Promise<Reporte> {
   return apiRequest<Reporte>(`/analisis/${id}/reporte/`);
 }
 
-export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: string, signal?: AbortSignal): Promise<Analisis> {
+export function ejecutarAnalisis(muestraId: number, imagen: File, canalLed: string, datasetId: number, signal?: AbortSignal): Promise<Analisis> {
+  if (!Number.isSafeInteger(muestraId) || muestraId <= 0 ||
+      !Number.isSafeInteger(datasetId) || datasetId <= 0) {
+    throw new ApiError("La muestra o el dataset del análisis no es válido.", 400);
+  }
   const body = new FormData();
   body.append("muestra_id", String(muestraId));
+  body.append("dataset_id", String(datasetId));
   body.append("canal_led", canalLed);
   body.append("imagen", imagen, imagen.name);
   // El backend puede responder 201 (inferencia inmediata) o 202 (tarea en cola).

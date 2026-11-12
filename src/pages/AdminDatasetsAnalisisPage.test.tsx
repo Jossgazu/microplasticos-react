@@ -23,17 +23,18 @@ vi.mock("../lib/api", async (importOriginal) => ({
 vi.mock("../components/GrupoAnalisis", () => ({
   default: ({ dataset, admin, onOpenAnalysis, onOpenGroup }: {
     dataset: DatasetAnalisis; admin: boolean;
-    onOpenAnalysis: (id: number) => void; onOpenGroup: (ids: number[]) => void;
+    onOpenAnalysis: (id: number) => void; onOpenGroup: (datasetId: number) => void;
   }) => (
     <div>
       <p>Dataset {dataset.codigo}{admin ? " administrador" : ""}</p>
       <button onClick={() => onOpenAnalysis(18)}>Abrir imagen de prueba</button>
-      <button onClick={() => onOpenGroup([18])}>Abrir reporte de prueba</button>
+      <button onClick={() => onOpenGroup(dataset.id_dataset)}>Abrir reporte de prueba</button>
     </div>
   ),
 }));
 
 const dataset: DatasetAnalisis = {
+  id_dataset: 118,
   id_muestra: 18,
   codigo: "QA-018",
   punto_monitoreo: "Carumas",
@@ -86,7 +87,7 @@ beforeEach(() => {
   mocks.refetch.mockReset();
   mocks.actualizar.mockResolvedValue({ ...dataset, analisis: [] });
   mocks.eliminar.mockResolvedValue({
-    id_muestra: 18, eliminado: true,
+    id_dataset: 118, id_muestra: 18, eliminado: true,
     analisis_eliminados: 3, particulas_eliminadas: 9, archivos_programados: 6,
   });
 });
@@ -115,7 +116,7 @@ describe("administración de datasets de todos los usuarios", () => {
     fireEvent.click(screen.getByRole("button", { name: "Abrir imagen de prueba" }));
     fireEvent.click(screen.getByRole("button", { name: "Abrir reporte de prueba" }));
     expect(onOpenAnalysis).toHaveBeenCalledWith(18);
-    expect(onOpenGroup).toHaveBeenCalledWith([18]);
+    expect(onOpenGroup).toHaveBeenCalledWith(118);
 
     fireEvent.click(screen.getByRole("button", { name: /Siguiente/ }));
     expect(mocks.pagina.mock.lastCall?.[2].page).toBe(2);
@@ -152,7 +153,7 @@ describe("administración de datasets de todos los usuarios", () => {
     fireEvent.change(within(form).getByLabelText("Código de muestra *"), { target: { value: " QA-019 " } });
     fireEvent.change(within(form).getByLabelText("Punto de monitoreo *"), { target: { value: " Carumas central " } });
     fireEvent.click(within(form).getByRole("button", { name: "Guardar cambios" }));
-    await waitFor(() => expect(mocks.actualizar).toHaveBeenCalledWith(18, {
+    await waitFor(() => expect(mocks.actualizar).toHaveBeenCalledWith(118, {
       codigo: "QA-019",
       punto_monitoreo: "Carumas central",
       fecha_colecta: "2026-11-11",
@@ -190,7 +191,7 @@ describe("administración de datasets de todos los usuarios", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "Eliminar definitivamente" }));
     await waitFor(() => expect(mocks.eliminar).toHaveBeenCalledTimes(1));
-    expect(mocks.eliminar).toHaveBeenCalledWith(18, expect.anything());
+    expect(mocks.eliminar).toHaveBeenCalledWith(118, expect.anything());
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("status").textContent).toContain("3 análisis y 9 partículas eliminados");
     expect(screen.getByRole("status").textContent).toContain("6 archivos programados");
