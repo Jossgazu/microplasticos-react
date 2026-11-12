@@ -32,10 +32,14 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
   const analyses = new Map<number, ReturnType<typeof analysisFor>>();
   const calls = new Map<number, number>();
   let posts = 0;
+  let datasetPosts = 0;
+  const datasetIds: number[] = [];
+  const uploadedDatasets: number[] = [];
 
-  function analysisFor(id: number, estado: string) {
+  function analysisFor(id: number, estado: string, idDataset = datasetIds.at(-1) ?? 707) {
     return {
       id_analisis: id,
+      id_dataset: idDataset,
       id_tarea: `job-${id}`,
       estado,
       muestra: { id_muestra: muestra.id_muestra, codigo: muestra.codigo, punto_monitoreo: muestra.punto_monitoreo, fecha_colecta: muestra.fecha_colecta },
@@ -70,6 +74,15 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
     } else if (pathname.endsWith("/datasets-analisis/") && request.method() === "GET") {
       // El panel consulta resúmenes por dataset, no diez páginas de imágenes.
       results = [];
+    } else if (pathname.endsWith("/datasets-analisis/") && request.method() === "POST") {
+      const payload = request.postDataJSON() as { id_muestra: number; clave_lote: string };
+      expect(payload.id_muestra).toBe(muestra.id_muestra);
+      expect(payload.clave_lote).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+      datasetPosts += 1;
+      const idDataset = 706 + datasetPosts;
+      datasetIds.push(idDataset);
+      status = 201;
+      results = { id_dataset: idDataset, id_muestra: muestra.id_muestra, codigo: muestra.codigo, punto_monitoreo: muestra.punto_monitoreo };
     } else if (pathname.endsWith("/muestras/") && request.method() === "GET") {
       results = [];
     } else if (pathname.endsWith("/muestras/") && request.method() === "POST") {
@@ -78,6 +91,12 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
     } else if (pathname.endsWith("/analisis/") && request.method() === "GET") {
       results = [...analyses.values()];
     } else if (pathname.endsWith("/analisis/") && request.method() === "POST") {
+      const body = request.postData() || "";
+      const datasetId = datasetIds.at(-1);
+      expect(datasetId).toBeDefined();
+      expect(body).toContain('name="muestra_id"\r\n\r\n7');
+      expect(body).toContain('name="dataset_id"\r\n\r\n' + datasetId);
+      uploadedDatasets.push(datasetId!);
       posts += 1;
       const id = 40 + posts;
       status = id === 42 || id === 44 ? 201 : 202;
@@ -117,6 +136,9 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
   await expect(page.getByText("En cola en el servidor").first()).toBeVisible();
   await expect(page.getByRole("button", { name: "Ver reporte (2)" })).toBeEnabled({ timeout: 30_000 });
   await expect(page.getByText(/El lote terminó con 1 error/)).toBeVisible();
+  expect(datasetPosts).toBe(1);
+  expect(datasetIds).toEqual([707]);
+  expect(uploadedDatasets).toEqual([707, 707, 707]);
   expect(posts).toBe(3);
   expect(calls.get(42)).toBeUndefined(); // La respuesta HTTP 201 terminal no necesita sondeo.
 
@@ -126,4 +148,19 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
   expect(calls.get(44)).toBeUndefined();
   expect(calls.get(41)).toBe(2);
   expect(calls.get(43)).toBe(1);
+  expect(datasetPosts).toBe(1); // Reintentar imagen no puede duplicar DATASETM.
+  expect(uploadedDatasets).toEqual([707, 707, 707, 707]);
+
+  // Segunda carga sobre la MISMA muestra: un nuevo DATASETM, independiente.
+  await page.getByRole("button", { name: "Nuevo lote de esta muestra" }).click();
+  await expect(page.getByRole("heading", { name: /Paso 2 de 2: carga de datos por lote/i })).toBeVisible();
+  await page.locator('input[type="file"]').setInputFiles(
+    path.join(imageDirectory, "micrografia-le-c4.webp"),
+  );
+  await page.getByRole("button", { name: "Iniciar análisis real" }).click();
+  await expect(page.getByRole("button", { name: "Ver reporte (1)" })).toBeEnabled({ timeout: 30_000 });
+  expect(datasetPosts).toBe(2);
+  expect(datasetIds).toEqual([707, 708]);
+  expect(uploadedDatasets).toEqual([707, 707, 707, 707, 708]);
+  expect(posts).toBe(5);
 });

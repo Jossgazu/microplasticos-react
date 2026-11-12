@@ -11,6 +11,7 @@ import {
   apiRequest,
   cerrarSesion,
   crearDataset,
+  crearDatasetAnalisis,
   crearEntrenamiento,
   crearMuestra,
   crearUsuario,
@@ -90,6 +91,36 @@ function requests() {
 }
 
 describe("API: validaciones de rutas y resultados", () => {
+  it("crea exactamente un DATASETM desde la muestra con clave idempotente y JWT, sin usar dataset de entrenamiento", async () => {
+    const clave_lote = "123e4567-e89b-42d3-a456-426614174000";
+    fetchMock().mockResolvedValueOnce(json({ id_dataset: 707, id_muestra: 21, codigo: "QA-21" }));
+    const nuevo = await crearDatasetAnalisis({ id_muestra: 21, clave_lote });
+    expect(nuevo.id_dataset).toBe(707);
+    expect(nuevo.id_muestra).toBe(21);
+    expect(requests()).toHaveLength(1);
+    expect(requests()[0]).toMatchObject({ url: "/api/v1/datasets-analisis/", method: "POST" });
+    expect(requests()[0].init?.body).toBe(JSON.stringify({ id_muestra: 21, clave_lote }));
+    expect(new Headers(requests()[0].init?.headers).get("Authorization")).toBe("Bearer JWT-sintetico-para-pruebas");
+    expect(requests()[0].init?.credentials).toBe("include");
+  });
+
+  it("rechaza una muestra o clave_lote mal formadas antes de enviar POST y acepta un nombre opcional saneado", async () => {
+    for (const id of [0, -1, 2.3, Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(() => crearDatasetAnalisis({ id_muestra: id })).toThrow(ApiError);
+    }
+    expect(() => crearDatasetAnalisis({ id_muestra: 21, clave_lote: "https://malicioso.example" })).toThrow(ApiError);
+    expect(fetchMock()).not.toHaveBeenCalled();
+    fetchMock().mockResolvedValueOnce(json({ id_dataset: 712, id_muestra: 21 }));
+    await crearDatasetAnalisis({ id_muestra: 21, nombre: "  Lote UV QA  " });
+    expect(requests()[0].init?.body).toBe(JSON.stringify({ id_muestra: 21, nombre: "Lote UV QA" }));
+  });
+
+  it("rechaza dataset_id inválido en subida y no envía ninguna imagen", () => {
+    expect(() => ejecutarAnalisis(21, new File(["x"], "qa.png"), "BLANCO", 0)).toThrow(ApiError);
+    expect(() => ejecutarAnalisis(21, new File(["x"], "qa.png"), "BLANCO", 1.5)).toThrow(ApiError);
+    expect(fetchMock()).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["obtener muestra", () => obtenerMuestra(0)],
     ["actualizar muestra", () => actualizarMuestra(-1, { codigo: "QA", punto_monitoreo: "Carumas", fecha_colecta: "2026-11-11" })],
@@ -246,7 +277,7 @@ describe("API: validaciones de rutas y resultados", () => {
     const file = new File(["bytes-qa"], "modelo-qa.pt", { type: "application/octet-stream" });
     await importarModelo(" v2.1 ", file, " Modelo QA ");
     await crearDataset({ nombre: "Dataset QA", version: "v1", descripcion: "Pruebas", archivo: file });
-    await ejecutarAnalisis(21, new File(["imagen"], "captura.png", { type: "image/png" }), "BLANCO");
+    await ejecutarAnalisis(21, new File(["imagen"], "captura.png", { type: "image/png" }), "BLANCO", 721);
     const calls = requests();
     for (const item of calls) {
       expect(item.init?.body).toBeInstanceOf(FormData);
@@ -255,6 +286,7 @@ describe("API: validaciones de rutas y resultados", () => {
     expect((calls[0].init!.body as FormData).get("version")).toBe("v2.1");
     expect((calls[0].init!.body as FormData).get("nombre")).toBe("Modelo QA");
     expect((calls[2].init!.body as FormData).get("muestra_id")).toBe("21");
+    expect((calls[2].init!.body as FormData).get("dataset_id")).toBe("721");
     expect((calls[2].init!.body as FormData).get("canal_led")).toBe("BLANCO");
   });
 });

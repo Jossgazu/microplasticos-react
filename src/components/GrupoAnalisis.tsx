@@ -89,7 +89,7 @@ type Props = {
   dataset: DatasetAnalisis;
   admin?: boolean;
   onOpenAnalysis?: (id: number) => void;
-  onOpenGroup?: (ids: number[]) => void;
+  onOpenGroup?: (datasetId: number) => void;
 };
 
 export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, onOpenGroup }: Props) {
@@ -103,7 +103,7 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
     dataset.estados.COMPLETADO, dataset.estados.ERROR,
     dataset.estados.EN_COLA, dataset.estados.EN_PROCESO,
   ].join(":");
-  const detailQuery = useDetalleDataset(usuario, dataset.id_muestra, admin, expanded, revision);
+  const detailQuery = useDetalleDataset(usuario, dataset.id_dataset, admin, expanded, revision);
   const detail = detailQuery.data;
   const loading = detailQuery.isPending && expanded;
   const error = detailQuery.error?.message;
@@ -119,14 +119,14 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
       // Reutiliza el mismo QueryKey que la vista de imágenes: un click en
       // "Ver reporte" no obliga a desplegar las 20 miniaturas primero.
       const datos = detail ?? await queryClient.fetchQuery({
-        queryKey: [...DATASET_QUERY_KEY, "detalle", usuario, admin, dataset.id_muestra, revision],
-        queryFn: () => obtenerDatasetAnalisis(dataset.id_muestra, admin),
+        queryKey: [...DATASET_QUERY_KEY, "detalle", usuario, admin, dataset.id_dataset, revision],
+        queryFn: () => obtenerDatasetAnalisis(dataset.id_dataset, admin),
         staleTime: 60_000,
       });
       if (!datos) throw new Error("No se pudo recuperar el detalle del dataset.");
       const ids = datos.analisis.filter((imagen) => imagen.estado === "COMPLETADO").map((imagen) => imagen.id_analisis);
       if (!ids.length) throw new Error("Este dataset todavía no tiene análisis completados para mostrar en un reporte.");
-      onOpenGroup(ids);
+      onOpenGroup(dataset.id_dataset);
     } catch (reason) {
       setErrorReporte(reason instanceof Error ? reason.message : "No fue posible abrir el reporte del dataset.");
     } finally {
@@ -139,7 +139,7 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
       <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <p className="font-mono-sci text-[10px] uppercase tracking-[0.15em] text-[var(--ink-soft)]">
-            Dataset de análisis #{dataset.id_muestra} · {formatDate(dataset.fecha_registro, true)}
+            Dataset de análisis #{dataset.id_dataset} · Muestra #{dataset.id_muestra} · {formatDate(dataset.fecha_registro, true)}
           </p>
           <h3 className="mt-2 break-words font-display text-xl text-[var(--ink)]">{dataset.codigo}</h3>
           <p className="mt-1 text-sm text-[var(--ink-soft)]">{dataset.punto_monitoreo} · Colecta: {formatDate(dataset.fecha_colecta)}</p>

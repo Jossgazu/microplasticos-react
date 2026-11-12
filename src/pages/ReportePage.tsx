@@ -2,7 +2,10 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader, btnGhost } from "../components/app-ui";
 import { Dispersion, Histograma } from "../components/ReportCharts";
 import ImagenProtegida from "../components/ImagenProtegida";
-import { ApiError, descargarReportePdf, descargarResultadosCsv, obtenerAnalisis, type Analisis } from "../lib/api";
+import {
+  ApiError, descargarReportePdf, descargarResultadosCsv, listarDatasetsAnalisis,
+  obtenerDatasetAnalisis, obtenerAnalisis, type Analisis,
+} from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import {
   areasDetecciones, confianzaDetecciones, dispersionDetecciones, filasDeParticulas,
@@ -10,8 +13,67 @@ import {
 } from "../lib/reporte";
 
 const PAGE_SIZE = 20;
+const EMPTY_ANALYSIS_IDS: number[] = [];
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
+
+type DatosReporte = { details: Analisis[]; datasetId: number | null };
+
+async function cargarDatosReporte(datasetId: number | null, analysisIds: number[], admin: boolean): Promise<DatosReporte> {
+  if (datasetId !== null) {
+    const dataset = await obtenerDatasetAnalisis(datasetId, admin);
+    if (dataset.id_dataset !== datasetId) throw new ApiError("El servidor devolvió un dataset incorrecto.", 502);
+    const ids = dataset.analisis.filter((row) => row.estado === "COMPLETADO").map((row) => row.id_analisis);
+    if (!ids.length) throw new ApiError("Este dataset no tiene análisis completados.");
+    const details = await Promise.all(ids.map((id) => obtenerAnalisis(id)));
+    if (details.some((item) => {
+      const id = item.id_dataset ?? item.fk_dataset;
+      return id !== undefined && id !== null && id !== datasetId;
+    })) throw new ApiError("Se recibió un análisis ajeno al dataset solicitado.", 403);
+    return { details, datasetId };
+  }
+
+  if (!analysisIds.length) throw new ApiError("No se seleccionó ningún análisis.");
+  // Compatibilidad con enlaces anteriores /reporte?ids=...; nunca mezclar
+  // imágenes de distintos DATASETM solo por compartir id_muestra.
+  const details = await Promise.all(analysisIds.map((id) => obtenerAnalisis(id)));
+  const sampleId = details[0]?.muestra.id_muestra;
+  if (details.some((item) => item.muestra.id_muestra !== sampleId)) {
+    throw new ApiError("Los análisis seleccionados pertenecen a muestras diferentes.");
+  }
+  const declared = details.map((item) => item.id_dataset ?? item.fk_dataset);
+  const defined = declared.filter((id): id is number => Number.isSafeInteger(id) && typeof id === "number" && id > 0);
+  if (defined.length > 0 && new Set(defined).size !== 1) {
+    throw new ApiError("La selección contiene análisis de distintos datasets. Abre cada lote desde Historial.");
+  }
+
+  const candidates: number[] = [];
+  if (defined.length) candidates.push(defined[0]);
+  else {
+    // Serializadores antiguos pueden no exponer fk_dataset; comprobar
+    // pertenencia mediante los detalles reales, nunca inferir por muestra.
+    for (let page = 1; page <= 100; page++) {
+      const response = await listarDatasetsAnalisis({
+        codigo: details[0].muestra.codigo, page, page_size: 100,
+      }, admin);
+      for (const item of response.results) {
+        if (item.id_muestra === sampleId && Number.isSafeInteger(item.id_dataset)) {
+          candidates.push(item.id_dataset);
+        }
+      }
+      if (page * 100 >= response.count || !response.results.length) break;
+    }
+  }
+  for (const id of [...new Set(candidates)]) {
+    const dataset = await obtenerDatasetAnalisis(id, admin);
+    const belong = new Set(dataset.analisis.map((item) => item.id_analisis));
+    if (analysisIds.every((idAnalisis) => belong.has(idAnalisis))) {
+      return { details, datasetId: id };
+    }
+  }
+  if (analysisIds.length === 1) return { details, datasetId: null };
+  throw new ApiError("No se pudo verificar que todas las imágenes pertenecen al mismo dataset.");
+}
 
 function rgbValido(rgb?: number[] | null): rgb is [number, number, number] {
   return Boolean(rgb?.length === 3 && rgb.every((n) => Number.isInteger(n) && n >= 0 && n <= 255));
@@ -36,8 +98,11 @@ function Kpi({ valor, etiqueta, destacado = false }: { valor: string; etiqueta: 
   );
 }
 
-export default function ReportePage({ analysisIds }: { analysisIds: number[] }) {
+export default function ReportePage({
+  analysisIds = EMPTY_ANALYSIS_IDS, datasetId = null, admin = false,
+}: { analysisIds?: number[]; datasetId?: number | null; admin?: boolean }) {
   const [details, setDetails] = useState<Analisis[]>([]);
+  const [loadedDatasetId, setLoadedDatasetId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
@@ -58,6 +123,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setLoading(true);
     setError("");
     setDetails([]);
+    setLoadedDatasetId(null);
     setPage(0);
     setSelectedImage(0);
     setSelectedParticle(null);
@@ -67,19 +133,24 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setErroresImagen({});
     setModoImagen("anotada");
 
-    if (!analysisIds.length) {
+    if (!analysisIds.length && !datasetId) {
       setError("No se seleccionó ningún análisis.");
       setLoading(false);
       return;
     }
-    Promise.all(analysisIds.map((id) => obtenerAnalisis(id)))
-      .then((response) => { if (active) setDetails(response); })
+    cargarDatosReporte(datasetId, analysisIds, admin)
+      .then((response) => {
+        if (active) {
+          setDetails(response.details);
+          setLoadedDatasetId(response.datasetId);
+        }
+      })
       .catch((reason) => {
         if (active) setError(reason instanceof ApiError ? reason.message : "No se pudo cargar el reporte.");
       })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [analysisIds]);
+  }, [analysisIds, datasetId, admin]);
 
   const particles = useMemo(() => filasDeParticulas(details), [details]);
   const confidence = useMemo(() => confianzaDetecciones(particles), [particles]);
@@ -131,7 +202,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setExporting("csv");
     setError("");
     try {
-      await descargarResultadosCsv({ analisisIds: analysisIds });
+      await descargarResultadosCsv({ analisisIds: details.map((item) => item.id_analisis) });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el CSV.");
     } finally {
@@ -144,7 +215,8 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
     setExporting("pdf");
     setError("");
     try {
-      await descargarReportePdf({ datasetId: first.muestra.id_muestra });
+      if (!loadedDatasetId) throw new ApiError("Este reporte no está vinculado a un dataset verificable.");
+      await descargarReportePdf({ datasetId: loadedDatasetId });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el PDF.");
     } finally {
@@ -179,7 +251,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         description={first.muestra.punto_monitoreo + " · " + details.length + " imagen(es) · " + first.modelo_version}
         actions={<div className="flex flex-wrap gap-3">
           <button type="button" className={btnGhost} disabled={Boolean(exporting)} onClick={() => void exportarCsv()}>{exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}</button>
-          <button type="button" className={btnGhost} disabled={Boolean(exporting)} onClick={() => void exportarPdf()}>{exporting === "pdf" ? "Exportando PDF…" : "Exportar PDF"}</button>
+          <button type="button" className={btnGhost} disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>{exporting === "pdf" ? "Exportando PDF…" : "Exportar PDF"}</button>
         </div>}
       />
       {error && <p role="alert" className="my-4 border-l-2 border-[var(--coral)] pl-3 text-sm">{error}</p>}

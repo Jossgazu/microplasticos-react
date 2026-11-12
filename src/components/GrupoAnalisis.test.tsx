@@ -48,6 +48,7 @@ function imagen(
 
 function dataset(changes: Partial<DatasetAnalisis> = {}): DatasetAnalisis {
   return {
+    id_dataset: 420,
     id_muestra: 42,
     codigo: "QA-DATASET-42",
     punto_monitoreo: "Laboratorio Moquegua",
@@ -86,13 +87,13 @@ function setup({
   entry = dataset(),
   expandedDetail,
   admin = false,
-  onOpenGroup = vi.fn<(ids: number[]) => void>(),
+  onOpenGroup = vi.fn<(datasetId: number) => void>(),
   onOpenAnalysis,
 }: {
   entry?: DatasetAnalisis;
   expandedDetail?: DatasetAnalisisDetalle;
   admin?: boolean;
-  onOpenGroup?: (ids: number[]) => void;
+  onOpenGroup?: (datasetId: number) => void;
   onOpenAnalysis?: (id: number) => void;
 } = {}) {
   const client = new QueryClient({
@@ -194,7 +195,7 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     detalleQuery.mockReturnValue(respuestaQuery(detalle(base, [])));
     view.rerenderSame();
     expect(screen.getByText("Aún no hay imágenes para esta muestra.")).toBeTruthy();
-    expect(detalleQuery).toHaveBeenCalledWith(15, 42, false, true, "3:0:0:0");
+    expect(detalleQuery).toHaveBeenCalledWith(15, 420, false, true, "3:0:0:0");
   });
 
   it("anotada y original son vistas independientes; sin detecciones incluso con anotada se muestra la original", () => {
@@ -277,12 +278,12 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
 
     const report = screen.getByRole("button", { name: "Ver reporte" });
     fireEvent.click(report);
-    await waitFor(() => expect(onOpenGroup).toHaveBeenCalledWith([52, 54]));
+    await waitFor(() => expect(onOpenGroup).toHaveBeenCalledWith(420));
     expect(screen.queryByText("4 imágenes del dataset")).toBeNull(); // No fue necesario expandir.
     expect(obtenerDataset).toHaveBeenCalledTimes(1);
-    expect(obtenerDataset).toHaveBeenCalledWith(42, false);
+    expect(obtenerDataset).toHaveBeenCalledWith(420, false);
 
-    const key = [...DATASET_QUERY_KEY, "detalle", 15, false, 42, "2:1:1:0"];
+    const key = [...DATASET_QUERY_KEY, "detalle", 15, false, 420, "2:1:1:0"];
     expect(client.getQueryData<DatasetAnalisisDetalle>(key)?.analisis).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte" }));
     await waitFor(() => expect(onOpenGroup).toHaveBeenCalledTimes(2));
@@ -301,7 +302,7 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     expect(onOpenGroup).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Ver reporte" }).hasAttribute("disabled")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte" }));
-    await waitFor(() => expect(onOpenGroup).toHaveBeenCalledWith([71]));
+    await waitFor(() => expect(onOpenGroup).toHaveBeenCalledWith(420));
     expect(obtenerDataset).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -328,7 +329,7 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     expect(screen.getByText(/propietaria@example.com/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Ver reporte" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Ver 3 imágenes" }));
-    expect(detalleQuery).toHaveBeenCalledWith(15, 42, true, true, "3:0:0:0");
+    expect(detalleQuery).toHaveBeenCalledWith(15, 420, true, true, "3:0:0:0");
     expect(obtenerDataset).not.toHaveBeenCalled();
     client.clear();
   });
@@ -341,8 +342,8 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     const onOpenGroup = vi.fn();
     setup({ entry: base, admin: true, onOpenGroup });
     fireEvent.click(screen.getByRole("button", { name: "Ver reporte" }));
-    await waitFor(() => expect(onOpenGroup).toHaveBeenCalledWith([101]));
-    expect(obtenerDataset).toHaveBeenCalledWith(42, true);
-    expect(detalleQuery).toHaveBeenCalledWith(15, 42, true, false, "3:0:0:0");
+    await waitFor(() => expect(onOpenGroup).toHaveBeenCalledWith(420));
+    expect(obtenerDataset).toHaveBeenCalledWith(420, true);
+    expect(detalleQuery).toHaveBeenCalledWith(15, 420, true, false, "3:0:0:0");
   });
 });

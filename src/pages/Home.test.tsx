@@ -9,7 +9,7 @@ import Home from "./Home";
 const {
   route, navigation, auth, logout, session, leerFlujo, guardarFlujo,
   recuperar, guardarImagenes, eliminarImagenes, loteExiste, iniciarLote, limpiarLote,
-  revoke, scrollTo,
+  crearDataset, estadoLoteMock, reservarLote, revoke, scrollTo,
 } = vi.hoisted(() => ({
   route: { pathname: "/", searchStr: "" },
   navigation: vi.fn(),
@@ -24,6 +24,9 @@ const {
   loteExiste: vi.fn(),
   iniciarLote: vi.fn(),
   limpiarLote: vi.fn(),
+  crearDataset: vi.fn(),
+  estadoLoteMock: vi.fn(),
+  reservarLote: vi.fn(),
   revoke: vi.fn(),
   scrollTo: vi.fn(),
 }));
@@ -55,6 +58,14 @@ vi.mock("../auth/context", () => ({
 }));
 vi.mock("../lib/api", () => ({
   leerSesion: () => session.userId ? { user: { id_usuario: session.userId } } : null,
+  crearDatasetAnalisis: crearDataset,
+  ApiError: class ApiError extends Error {
+    status: number;
+    constructor(message: string, status = 0) {
+      super(message);
+      this.status = status;
+    }
+  },
 }));
 vi.mock("../lib/workflowSession", () => ({ leerFlujo, guardarFlujo }));
 vi.mock("../lib/selectedFiles", () => ({
@@ -66,6 +77,8 @@ vi.mock("../lib/batchProgress", () => ({
   existeLoteIniciado: loteExiste,
   iniciarProgresoLote: iniciarLote,
   limpiarProgresoLote: limpiarLote,
+  estadoLote: estadoLoteMock,
+  reservarCreacionLote: reservarLote,
 }));
 vi.mock("../hooks/useReveal", () => ({ useReveal: vi.fn() }));
 
@@ -123,12 +136,12 @@ vi.mock("./PanelPage", () => ({
   default: ({ onNavigate, onOpenAnalysis, onOpenGroup }: {
     onNavigate: (view: string) => void;
     onOpenAnalysis: (id: number) => void;
-    onOpenGroup: (ids: number[]) => void;
+    onOpenGroup: (datasetId: number) => void;
   }) => <section data-testid="panel-page">
     <button onClick={() => onNavigate("nueva")}>Panel nueva</button>
     <button onClick={() => onOpenAnalysis(53)}>Panel abrir imagen</button>
-    <button onClick={() => onOpenGroup([53, -2, 54, 0, Number.NaN])}>Panel abrir grupo</button>
-    <button onClick={() => onOpenGroup([-1, 0])}>Panel abrir inválidos</button>
+    <button onClick={() => onOpenGroup(453)}>Panel abrir grupo</button>
+    <button onClick={() => onOpenGroup(-1)}>Panel abrir inválidos</button>
   </section>,
 }));
 vi.mock("./NuevaMuestraPage", () => ({
@@ -161,25 +174,27 @@ vi.mock("./CargarImagenesPage", () => ({
   </section>,
 }));
 vi.mock("./ProgresoPage", () => ({
-  default: ({ sample, images, channel, onComplete }: {
+  default: ({ sample, images, channel, onComplete, onNewBatch }: {
     sample: SampleData;
     images: UploadedImage[];
     channel: string;
-    onComplete: (ids: number[]) => void;
+    onComplete: (datasetId: number) => void;
+    onNewBatch: () => void;
   }) => <section data-testid="progreso-page">
     <p>{sample.codigo}, {images.length} imágenes, {channel}</p>
-    <button onClick={() => onComplete([101, 102])}>Progreso completado</button>
+    <button onClick={() => onComplete(sample.id_dataset!)}>Progreso completado</button>
+    <button onClick={onNewBatch}>Progreso nuevo lote</button>
   </section>,
 }));
 vi.mock("./ReportePage", () => ({
-  default: ({ analysisIds }: { analysisIds: number[] }) => (
-    <section data-testid="reporte-page">IDs: {analysisIds.join(",")}</section>
+  default: ({ analysisIds, datasetId }: { analysisIds: number[]; datasetId: number | null }) => (
+    <section data-testid="reporte-page">IDs: {analysisIds.join(",")}{datasetId ? ` / Dataset: ${datasetId}` : ""}</section>
   ),
 }));
 vi.mock("./HistorialPage", () => ({
-  default: ({ onOpenGroup }: { onOpenGroup: (ids: number[]) => void }) => (
+  default: ({ onOpenGroup }: { onOpenGroup: (datasetId: number) => void }) => (
     <section data-testid="historial-page">
-      <button onClick={() => onOpenGroup([201, 202])}>Historial consolidado</button>
+      <button onClick={() => onOpenGroup(901)}>Historial consolidado</button>
     </section>
   ),
 }));
@@ -248,6 +263,9 @@ beforeEach(() => {
   loteExiste.mockReset().mockReturnValue(false);
   iniciarLote.mockReset();
   limpiarLote.mockReset();
+  crearDataset.mockReset().mockResolvedValue({ id_dataset: 777, id_muestra: 42 });
+  estadoLoteMock.mockReset().mockReturnValue({ datasetId: null, creando: false, claveLote: null });
+  reservarLote.mockReset().mockReturnValue("123e4567-e89b-42d3-a456-426614174000");
   revoke.mockReset();
   scrollTo.mockReset();
   vi.stubGlobal("scrollTo", scrollTo);
@@ -326,6 +344,15 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     expect(window.sessionStorage.getItem("microplasticos.return-to")).toBeNull();
   });
 
+  it("recupera el enlace canónico del dataset tras el login y no lo confunde con IDs de análisis", async () => {
+    window.sessionStorage.setItem("microplasticos.return-to", "/reporte?dataset=853");
+    setup("/login");
+    fireEvent.click((await loaded("login-page")).querySelector("button")!);
+    expect(navigation).toHaveBeenCalledWith({
+      to: "/reporte", search: { dataset: "853" }, replace: true,
+    });
+  });
+
   it("login no acepta destinos inválidos o rutas de autenticación como retorno", async () => {
     const view = setup("/login");
     await loaded("login-page");
@@ -357,14 +384,14 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     expect(await loaded("modelos-page")).toBeTruthy();
   });
 
-  it("panel abre reporte individual/consolidado filtrando IDs inválidos y evita navegar con lista vacía", async () => {
+  it("panel abre reporte individual antiguo y consolidado de dataset sin aceptar identificadores inválidos", async () => {
     authenticate();
     setup("/panel");
     await loaded("panel-page");
     fireEvent.click(screen.getByRole("button", { name: "Panel abrir imagen" }));
     expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { ids: "53" } });
     fireEvent.click(screen.getByRole("button", { name: "Panel abrir grupo" }));
-    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { ids: "53,54" } });
+    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { dataset: "453" } });
     const count = navigation.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Panel abrir inválidos" }));
     expect(navigation).toHaveBeenCalledTimes(count);
@@ -385,19 +412,27 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     expect(navigation).toHaveBeenCalledWith({ to: "/historial" });
   });
 
+  it("abre la URL canónica ?dataset= sin resolverla por la lista ids ni por id_muestra", async () => {
+    authenticate();
+    setup("/reporte", "?dataset=853");
+    expect((await loaded("reporte-page")).textContent).toBe("IDs:  / Dataset: 853");
+    fireEvent.click(screen.getByRole("button", { name: "Shell reporte" }));
+    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { dataset: "853" } });
+  });
+
   it("historial abre reporte consolidado y ruta alias dataset lleva a /admin/modelos", async () => {
     authenticate(admin);
     setup("/historial");
     await loaded("historial-page");
     fireEvent.click(screen.getByRole("button", { name: "Historial consolidado" }));
-    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { ids: "201,202" } });
+    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { dataset: "901" } });
     fireEvent.click(screen.getByRole("button", { name: "Shell modelos antiguos" }));
     expect(navigation).toHaveBeenCalledWith({ to: "/admin/modelos" });
   });
 
   it("recupera muestra e imágenes de sesión sin recrear la muestra ni perder el canal", async () => {
     authenticate();
-    leerFlujo.mockReturnValue({ sample, channel: "AZUL" });
+    leerFlujo.mockReturnValue({ sample: { ...sample, id_dataset: 777 }, channel: "AZUL" });
     recuperar.mockResolvedValue([savedImage()]);
     loteExiste.mockReturnValue(true);
     const view = setup("/progreso");
@@ -405,10 +440,10 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     await waitFor(() => expect(recuperar).toHaveBeenCalledWith(15));
     expect((await loaded("progreso-page")).textContent).toContain("LOTE-42, 1 imágenes, AZUL");
     expect(leerFlujo).toHaveBeenCalledWith(15);
-    expect(loteExiste).toHaveBeenCalledWith(42, ["micro-1"]);
-    expect(guardarFlujo).toHaveBeenCalledWith(15, sample, "AZUL");
+    expect(loteExiste).toHaveBeenCalledWith(42, ["micro-1"], 777);
+    expect(guardarFlujo).toHaveBeenCalledWith(15, { ...sample, id_dataset: 777 }, "AZUL");
     fireEvent.click(screen.getByRole("button", { name: "Progreso completado" }));
-    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { ids: "101,102" } });
+    expect(navigation).toHaveBeenCalledWith({ to: "/reporte", search: { dataset: "777" } });
     view.unmount();
   });
 
@@ -458,9 +493,84 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     expect(iniciarLote).not.toHaveBeenCalled();
     expect(navigation).not.toHaveBeenCalledWith({ to: "/progreso" });
     pending.resolve();
-    await waitFor(() => expect(iniciarLote).toHaveBeenCalledWith(42, ["micro-1"]));
-    expect(guardarFlujo).toHaveBeenCalledWith(15, sample, "UV");
+    await waitFor(() => expect(iniciarLote).toHaveBeenCalledWith(42, ["micro-1"], 777));
+    expect(crearDataset).toHaveBeenCalledExactlyOnceWith({
+      id_muestra: 42, clave_lote: "123e4567-e89b-42d3-a456-426614174000",
+    });
+    expect(guardarFlujo).toHaveBeenCalledWith(15, { ...sample, id_dataset: 777 }, "UV");
     expect(navigation).toHaveBeenCalledWith({ to: "/progreso" });
+  });
+
+  it("reusa el mismo DATASETM al reanudar un lote tras recargar, sin hacer otro POST de creación", async () => {
+    authenticate();
+    leerFlujo.mockReturnValue({ sample: { ...sample, id_dataset: 777 }, channel: "BLANCO" });
+    recuperar.mockResolvedValue([savedImage()]);
+    estadoLoteMock.mockReturnValue({ datasetId: 777, creando: false, claveLote: null });
+    setup("/cargar-imagenes");
+    await loaded("cargar-page");
+    await waitFor(() => expect(recuperar).toHaveBeenCalledWith(15));
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar lote UV" }));
+    await waitFor(() => expect(iniciarLote).toHaveBeenCalledWith(42, ["micro-1"], 777));
+    expect(crearDataset).not.toHaveBeenCalled();
+    expect(reservarLote).not.toHaveBeenCalled();
+    expect(navigation).toHaveBeenCalledWith({ to: "/progreso" });
+  });
+
+  it("permite iniciar un nuevo lote de la MISMA muestra conservando id_muestra pero limpiando id_dataset", async () => {
+    authenticate();
+    leerFlujo.mockReturnValue({ sample: { ...sample, id_dataset: 777 }, channel: "BLANCO" });
+    recuperar.mockResolvedValue([savedImage()]);
+    loteExiste.mockReturnValue(true);
+    setup("/progreso");
+    await loaded("progreso-page");
+    fireEvent.click(screen.getByRole("button", { name: "Progreso nuevo lote" }));
+    expect(limpiarLote).toHaveBeenCalled();
+    expect(eliminarImagenes).toHaveBeenCalledWith(15);
+    expect(guardarFlujo).toHaveBeenCalledWith(15, {
+      ...sample, id_dataset: undefined,
+    }, "BLANCO");
+    expect(navigation).toHaveBeenCalledWith({ to: "/cargar-imagenes" });
+  });
+
+  it("reintenta la creación ambigua con la MISMA clave idempotente, nunca con un UUID nuevo", async () => {
+    authenticate();
+    leerFlujo.mockReturnValue({ sample, channel: "BLANCO" });
+    recuperar.mockResolvedValue([savedImage()]);
+    crearDataset.mockRejectedValueOnce(new Error("502 simulado"));
+    estadoLoteMock
+      .mockReturnValueOnce({ datasetId: null, creando: false, claveLote: null })
+      .mockReturnValue({ datasetId: null, creando: true, claveLote: "123e4567-e89b-42d3-a456-426614174000" });
+    setup("/cargar-imagenes");
+    await loaded("cargar-page");
+    await waitFor(() => expect(recuperar).toHaveBeenCalledWith(15));
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar lote UV" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("se reutilizará su clave"));
+    expect(crearDataset).toHaveBeenCalledTimes(1);
+    expect(iniciarLote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar lote UV" }));
+    await waitFor(() => expect(iniciarLote).toHaveBeenCalledWith(42, ["micro-1"], 777));
+    expect(crearDataset).toHaveBeenCalledTimes(2);
+    expect(crearDataset.mock.calls[0][0]).toEqual(crearDataset.mock.calls[1][0]);
+    expect(reservarLote).toHaveBeenCalledTimes(1);
+  });
+
+  it("no publica un dataset de la sesión anterior cuando la respuesta llega después de cambiar de usuario", async () => {
+    authenticate();
+    leerFlujo.mockReturnValue({ sample, channel: "BLANCO" });
+    recuperar.mockResolvedValue([savedImage()]);
+    const pending = deferred<{ id_dataset: number; id_muestra: number }>();
+    crearDataset.mockReturnValueOnce(pending.promise);
+    setup("/cargar-imagenes");
+    await loaded("cargar-page");
+    await waitFor(() => expect(recuperar).toHaveBeenCalledWith(15));
+    fireEvent.click(screen.getByRole("button", { name: "Iniciar lote UV" }));
+    await waitFor(() => expect(crearDataset).toHaveBeenCalledTimes(1));
+    session.userId = 99;
+    pending.resolve({ id_dataset: 777, id_muestra: 42 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Iniciar lote UV" })).toBeTruthy());
+    expect(iniciarLote).not.toHaveBeenCalled();
+    expect(navigation).not.toHaveBeenCalledWith({ to: "/progreso" });
+    expect(guardarFlujo).not.toHaveBeenCalledWith(99, expect.objectContaining({ id_dataset: 777 }), "UV");
   });
 
   it("error al guardar imágenes y fallo al iniciar lote se notifican sin cambiar a progreso", async () => {
@@ -473,7 +583,7 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudieron guardar las imágenes"));
     guardarImagenes.mockRejectedValueOnce(new Error("fallo definitivo"));
     fireEvent.click(screen.getByRole("button", { name: "Iniciar lote UV" }));
-    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo guardar el lote"));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo iniciar el lote"));
     expect(iniciarLote).not.toHaveBeenCalled();
     expect(navigation).not.toHaveBeenCalledWith({ to: "/progreso" });
   });
@@ -532,11 +642,37 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     await loaded("nueva-page");
     expect(screen.getByTestId("sample-code").textContent).toBe("LOTE-42");
     auth.user = { ...user, id_usuario: 99 };
+    session.userId = 99;
     view.rerender(<Home />);
     await waitFor(() => expect(screen.getByTestId("sample-code").textContent).toBe("OTRO-99"));
     expect(recuperar).toHaveBeenCalledWith(99);
+    expect(guardarFlujo).not.toHaveBeenCalledWith(
+      99, expect.objectContaining({ codigo: "LOTE-42" }), expect.anything(),
+    );
     await waitFor(() => expect(guardarFlujo).toHaveBeenCalledWith(
       99, expect.objectContaining({ codigo: "OTRO-99" }), "VERDE",
     ));
+  });
+
+  it("evita escritura transitoria de la muestra A en B y luego la muestra B en A", async () => {
+    authenticate();
+    leerFlujo.mockImplementation((id: number) => id === 15
+      ? { sample, channel: "AZUL" }
+      : { sample: { ...emptySample, id_muestra: 99, codigo: "MUESTRA-B" }, channel: "VERDE" });
+    const view = setup("/nueva-muestra");
+    await loaded("nueva-page");
+    await waitFor(() => expect(screen.getByTestId("sample-code").textContent).toBe("LOTE-42"));
+    guardarFlujo.mockClear();
+    auth.user = { ...user, id_usuario: 99 };
+    session.userId = 99;
+    view.rerender(<Home />);
+    await waitFor(() => expect(screen.getByTestId("sample-code").textContent).toBe("MUESTRA-B"));
+    expect(guardarFlujo).not.toHaveBeenCalledWith(99, expect.objectContaining({ codigo: "LOTE-42" }), expect.anything());
+    guardarFlujo.mockClear();
+    auth.user = user;
+    session.userId = 15;
+    view.rerender(<Home />);
+    await waitFor(() => expect(screen.getByTestId("sample-code").textContent).toBe("LOTE-42"));
+    expect(guardarFlujo).not.toHaveBeenCalledWith(15, expect.objectContaining({ codigo: "MUESTRA-B" }), expect.anything());
   });
 });

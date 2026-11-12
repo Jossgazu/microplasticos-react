@@ -11,10 +11,10 @@ import { EMPTY_SAMPLE, type SampleData } from "../lib/workflow";
 import type { UploadedImage } from "./CargarImagenesPage";
 import { useReveal } from "../hooks/useReveal";
 import { useAuth } from "../auth/context";
-import { leerSesion } from "../lib/api";
+import { ApiError, crearDatasetAnalisis, leerSesion } from "../lib/api";
 import { guardarFlujo, leerFlujo } from "../lib/workflowSession";
 import { eliminarImagenesSeleccionadas, guardarImagenesSeleccionadas, recuperarImagenesSeleccionadas } from "../lib/selectedFiles";
-import { existeLoteIniciado, iniciarProgresoLote, limpiarProgresoLote } from "../lib/batchProgress";
+import { estadoLote, existeLoteIniciado, iniciarProgresoLote, limpiarProgresoLote, reservarCreacionLote } from "../lib/batchProgress";
 import { parseAnalysisIds } from "../router";
 
 const LoginPage = lazy(() => import("./LoginPage"));
@@ -70,12 +70,18 @@ export default function Home() {
   const view: View | "desconocida" = VIEWS[pathname] || "desconocida";
   const idsParam = new URLSearchParams(searchStr).get("ids") || "";
   const analysisIds = useMemo(() => parseAnalysisIds(idsParam), [idsParam]);
+  const datasetParam = new URLSearchParams(searchStr).get("dataset") || "";
+  const datasetId = /^\d+$/.test(datasetParam) && Number.isSafeInteger(Number(datasetParam)) && Number(datasetParam) > 0
+    ? Number(datasetParam) : null;
   const initialUserId = useRef(leerSesion()?.user.id_usuario ?? 0);
+  const [workflowOwnerId, setWorkflowOwnerId] = useState(() => leerSesion()?.user.id_usuario ?? 0);
   const [sample, setSample] = useState<SampleData>(() => leerFlujo(leerSesion()?.user.id_usuario ?? 0).sample);
   const [images, setImages] = useState<UploadedImage[]>([]);
   const [channel, setChannel] = useState(() => leerFlujo(leerSesion()?.user.id_usuario ?? 0).channel);
   const [imagesReady, setImagesReady] = useState(false);
   const [workflowError, setWorkflowError] = useState("");
+  const [startingBatch, setStartingBatch] = useState(false);
+  const startingBatchRef = useRef(false);
 
   useReveal(view);
 
@@ -84,6 +90,7 @@ export default function Home() {
     const userId = user?.id_usuario ?? 0;
     if (userId !== initialUserId.current) {
       initialUserId.current = userId;
+      setWorkflowOwnerId(userId);
       const saved = leerFlujo(userId);
       setSample(saved.sample);
       setChannel(saved.channel);
@@ -112,15 +119,23 @@ export default function Home() {
   }, [user?.id_usuario]);
 
   useEffect(() => {
-    if (user?.id_usuario && imagesReady) guardarFlujo(user.id_usuario, sample, channel);
-  }, [user?.id_usuario, sample, channel, imagesReady]);
+    if (user?.id_usuario && imagesReady &&
+        workflowOwnerId === user.id_usuario &&
+        initialUserId.current === user.id_usuario &&
+        leerSesion()?.user.id_usuario === user.id_usuario) {
+      guardarFlujo(user.id_usuario, sample, channel);
+    }
+  }, [user?.id_usuario, workflowOwnerId, sample, channel, imagesReady]);
 
   // Persistir al editar/guardar antes de navegar: un Back, Forward o refresh
   // no debe perder el id_muestra y provocar otro POST /muestras/.
   const changeSample = useCallback((next: SampleData) => {
+    if (!user?.id_usuario || workflowOwnerId !== user.id_usuario ||
+        initialUserId.current !== user.id_usuario ||
+        leerSesion()?.user.id_usuario !== user.id_usuario) return;
     setSample(next);
-    if (user?.id_usuario) guardarFlujo(user.id_usuario, next, channel);
-  }, [user, channel]);
+    guardarFlujo(user.id_usuario, next, channel);
+  }, [user, channel, workflowOwnerId]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -128,11 +143,14 @@ export default function Home() {
 
   const navigateTo = useCallback((next: View) => {
     if (next === "reporte") {
-      if (!analysisIds.length) {
+      const currentDataset = datasetId || sample.id_dataset;
+      if (!currentDataset && !analysisIds.length) {
         void navigate({ to: "/historial" });
         return;
       }
-      void navigate({ to: "/reporte", search: { ids: analysisIds.join(",") } });
+      void navigate({ to: "/reporte", search: currentDataset
+        ? { dataset: String(currentDataset) }
+        : { ids: analysisIds.join(",") } });
       return;
     }
     if (next === "nueva" && view !== "cargar" && view !== "nueva") {
@@ -146,9 +164,12 @@ export default function Home() {
       }
     }
     void navigate({ to: PATHS[next] as "/panel" });
-  }, [analysisIds, images, navigate, user, view]);
+  }, [analysisIds, datasetId, images, navigate, sample.id_dataset, user, view]);
 
   const changeImages = useCallback((next: UploadedImage[]) => {
+    if (!user?.id_usuario || workflowOwnerId !== user.id_usuario ||
+        initialUserId.current !== user.id_usuario ||
+        leerSesion()?.user.id_usuario !== user.id_usuario) return;
     setImages(next);
     const id = user?.id_usuario;
     if (id) {
@@ -156,27 +177,75 @@ export default function Home() {
         setWorkflowError("No se pudieron guardar las imágenes localmente; evita recargar hasta iniciar el análisis.");
       });
     }
-  }, [user]);
+  }, [user, workflowOwnerId]);
 
   const startBatch = useCallback(async (selectedChannel: string) => {
-    if (!sample.id_muestra || !images.length || !user?.id_usuario) return;
+    if (!sample.id_muestra || !images.length || !user?.id_usuario || startingBatchRef.current ||
+        workflowOwnerId !== user.id_usuario || initialUserId.current !== user.id_usuario ||
+        leerSesion()?.user.id_usuario !== user.id_usuario) return;
+    const ownerId = user.id_usuario;
+    startingBatchRef.current = true;
+    setStartingBatch(true);
     try {
-      await guardarImagenesSeleccionadas(user.id_usuario, images);
+      await guardarImagenesSeleccionadas(ownerId, images);
+      if (leerSesion()?.user.id_usuario !== ownerId) return;
+      const fileIds = images.map((item) => item.id);
+      const existing = estadoLote(sample.id_muestra, fileIds);
+      let activeDatasetId = existing.datasetId;
+      if (!activeDatasetId) {
+        // El UUID queda persistido antes de llamar a Django. Un reintento de
+        // la misma solicitud reutiliza su clave_lote y NO duplica DATASETM.
+        const clave_lote = existing.claveLote || reservarCreacionLote(sample.id_muestra, fileIds);
+        const created = await crearDatasetAnalisis({ id_muestra: sample.id_muestra, clave_lote });
+        // La respuesta puede llegar después del logout o de cambiar de cuenta.
+        // No mezclar el resultado del antiguo propietario con la sesión actual.
+        if (leerSesion()?.user.id_usuario !== ownerId) return;
+        if (!Number.isSafeInteger(created.id_dataset) || created.id_dataset <= 0 ||
+            created.id_muestra !== sample.id_muestra) {
+          throw new Error("El servidor no confirmó un dataset válido para esta muestra.");
+        }
+        activeDatasetId = created.id_dataset;
+      }
+      if (leerSesion()?.user.id_usuario !== ownerId) return;
+      iniciarProgresoLote(sample.id_muestra, fileIds, activeDatasetId);
+      const nextSample = { ...sample, id_dataset: activeDatasetId };
+      setSample(nextSample);
       setChannel(selectedChannel);
-      guardarFlujo(user.id_usuario, sample, selectedChannel);
-      iniciarProgresoLote(sample.id_muestra, images.map((item) => item.id));
+      guardarFlujo(ownerId, nextSample, selectedChannel);
       setWorkflowError("");
       void navigate({ to: "/progreso" });
-    } catch {
-      setWorkflowError("No se pudo guardar el lote en este navegador. Verifica el espacio disponible y vuelve a intentar.");
+    } catch (reason) {
+      if (leerSesion()?.user.id_usuario === ownerId) {
+        setWorkflowError(reason instanceof ApiError ? reason.message
+          : "No se pudo iniciar el lote. Puedes reintentar: se reutilizará su clave para no crear un dataset duplicado.");
+      }
+    } finally {
+      startingBatchRef.current = false;
+      setStartingBatch(false);
     }
-  }, [images, navigate, sample, user]);
+  }, [images, navigate, sample, user, workflowOwnerId]);
 
-  const openGroup = useCallback((ids: number[]) => {
-    const valid = ids.filter((id) => Number.isSafeInteger(id) && id > 0);
-    if (valid.length) void navigate({ to: "/reporte", search: { ids: valid.join(",") } });
+  const startNewBatch = useCallback(() => {
+    images.forEach((image) => URL.revokeObjectURL(image.preview));
+    setImages([]);
+    limpiarProgresoLote();
+    const nextSample = { ...sample, id_dataset: undefined };
+    setSample(nextSample);
+    if (user?.id_usuario) {
+      guardarFlujo(user.id_usuario, nextSample, channel);
+      void eliminarImagenesSeleccionadas(user.id_usuario);
+    }
+    setWorkflowError("");
+  }, [images, sample, user, channel]);
+
+  const openGroup = useCallback((id: number) => {
+    if (Number.isSafeInteger(id) && id > 0) {
+      void navigate({ to: "/reporte", search: { dataset: String(id) } });
+    }
   }, [navigate]);
-  const openAnalysis = useCallback((id: number) => openGroup([id]), [openGroup]);
+  const openAnalysis = useCallback((id: number) => {
+    if (Number.isSafeInteger(id) && id > 0) void navigate({ to: "/reporte", search: { ids: String(id) } });
+  }, [navigate]);
   const signOut = useCallback(() => {
     void logout()
       .then(() => {
@@ -200,6 +269,14 @@ export default function Home() {
         const ids = parseAnalysisIds(new URL(previous, window.location.origin).searchParams.get("ids") || "");
         if (ids.length) {
           void navigate({ to: "/reporte", search: { ids: ids.join(",") }, replace: true });
+          return;
+        }
+      }
+      if (previous.startsWith("/reporte?dataset=")) {
+        const requested = new URL(previous, window.location.origin).searchParams.get("dataset") || "";
+        const id = Number(requested);
+        if (/^\d+$/.test(requested) && Number.isSafeInteger(id) && id > 0) {
+          void navigate({ to: "/reporte", search: { dataset: String(id) }, replace: true });
           return;
         }
       }
@@ -232,6 +309,10 @@ export default function Home() {
     </div>;
   }
 
+  // No mostrar ni persistir la muestra del usuario anterior mientras se
+  // hidrata el flujo del nuevo propietario (cambio de cuenta sin recargar).
+  if (user && workflowOwnerId !== user.id_usuario) return cargandoVista;
+
   const isAdmin = user!.rol === "ADMINISTRADOR";
   const adminView = view === "usuarios" || view === "datasets-analisis-admin" || view === "reentrenar";
   if (adminView && !isAdmin) return <Navigate to="/panel" replace />;
@@ -239,7 +320,8 @@ export default function Home() {
   const needImages = view === "cargar" || view === "progreso";
   const missingSample = needImages && !sample.id_muestra;
   const missingFiles = view === "progreso" &&
-    (!images.length || !existeLoteIniciado(sample.id_muestra || 0, images.map((image) => image.id)));
+    (!images.length || !sample.id_dataset ||
+      !existeLoteIniciado(sample.id_muestra || 0, images.map((image) => image.id), sample.id_dataset));
   return <AppShell view={view as AppView} user={user!} onNavigate={navigateTo} onLogout={signOut}>
     {workflowError && <p role="alert" className="mb-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{workflowError}</p>}
     {needImages && !imagesReady ? cargandoVista : missingSample || missingFiles ? (
@@ -253,10 +335,15 @@ export default function Home() {
       {view === "panel" && <PanelPage onNavigate={navigateTo} onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
       {view === "nueva" && <NuevaMuestraPage sample={sample} onChange={changeSample} onNavigate={navigateTo} />}
       {view === "cargar" && <CargarImagenesPage sample={sample} images={images} onImagesChange={changeImages}
-        onNavigate={navigateTo} onStart={(selectedChannel) => void startBatch(selectedChannel)} />}
+        onNavigate={navigateTo} onStart={(selectedChannel) => void startBatch(selectedChannel)}
+        starting={startingBatch} onNewBatch={startNewBatch} />}
       {view === "progreso" && <ProgresoPage sample={sample} images={images} channel={channel}
-        onComplete={openGroup} onNavigate={navigateTo} />}
-      {view === "reporte" && <ReportePage analysisIds={analysisIds} />}
+        onComplete={openGroup} onNavigate={navigateTo}
+        onNewBatch={() => {
+          startNewBatch();
+          void navigate({ to: "/cargar-imagenes" });
+        }} />}
+      {view === "reporte" && <ReportePage datasetId={datasetId} analysisIds={analysisIds} admin={isAdmin} />}
       {view === "historial" && <HistorialPage onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
       {view === "datasets-analisis-admin" && <AdminDatasetsAnalisisPage onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
       {view === "usuarios" && <UsuariosPage />}

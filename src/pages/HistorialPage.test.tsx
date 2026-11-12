@@ -10,14 +10,14 @@ vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()), descargarResultadosCsv: exportCsv,
 }));
 vi.mock("../components/GrupoAnalisis", () => ({ default: ({ dataset, onOpenAnalysis, onOpenGroup }: {
-  dataset: { codigo: string }; onOpenAnalysis: (id: number) => void; onOpenGroup: (ids: number[]) => void;
+  dataset: { codigo: string; id_dataset: number }; onOpenAnalysis: (id: number) => void; onOpenGroup: (datasetId: number) => void;
 }) => <div>{dataset.codigo}
   <button onClick={() => onOpenAnalysis(12)}>Abrir análisis QA</button>
-  <button onClick={() => onOpenGroup([12])}>Abrir reporte QA</button>
+  <button onClick={() => onOpenGroup(dataset.id_dataset)}>Abrir reporte QA</button>
 </div> }));
 
 const dataset = {
-  id_muestra: 1, codigo: "QA-001", estados: { EN_COLA: 0, EN_PROCESO: 0 },
+  id_dataset: 212, id_muestra: 1, codigo: "QA-001", estados: { EN_COLA: 0, EN_PROCESO: 0 },
 };
 const base = { count: 1, results: [dataset] };
 const refetch = vi.fn();
@@ -43,7 +43,7 @@ describe("historial y exportación CP-08 web", () => {
     fireEvent.click(screen.getByRole("button", { name: "Abrir análisis QA" }));
     fireEvent.click(screen.getByRole("button", { name: "Abrir reporte QA" }));
     expect(onOpenAnalysis).toHaveBeenCalledWith(12);
-    expect(onOpenGroup).toHaveBeenCalledWith([12]);
+    expect(onOpenGroup).toHaveBeenCalledWith(212);
   });
 
   it("descarga el CSV y muestra confirmación únicamente tras resolver", async () => {

@@ -36,7 +36,9 @@ export function leerFlujo(userId: number): { sample: SampleData; channel: string
     if (["codigo", "fecha", "punto", "lat", "lng", "obs"].some(
       (clave) => typeof record.sample[clave as keyof SampleData] !== "string"
     ) || (record.sample.id_muestra !== undefined &&
-      (!Number.isSafeInteger(record.sample.id_muestra) || record.sample.id_muestra <= 0))) {
+      (!Number.isSafeInteger(record.sample.id_muestra) || record.sample.id_muestra <= 0)) ||
+    (record.sample.id_dataset !== undefined &&
+      (!Number.isSafeInteger(record.sample.id_dataset) || record.sample.id_dataset <= 0 || !record.sample.id_muestra))) {
       return { sample: EMPTY_SAMPLE, channel: "BLANCO" };
     }
     return { sample: record.sample, channel: record.channel || "BLANCO" };

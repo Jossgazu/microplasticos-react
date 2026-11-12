@@ -68,7 +68,7 @@ describe("formulario de muestra", () => {
       codigo: "QA-11", punto_monitoreo: "Moquegua", fecha_colecta: "2026-11-10",
       latitud: -16.4, longitud: -71.5, observaciones: "Prueba de laboratorio",
     });
-    expect(invalidar).toHaveBeenCalledWith(99);
+    expect(invalidar).toHaveBeenCalledWith();
   });
 
   it("permite modificar una muestra sin crear una duplicada", async () => {
