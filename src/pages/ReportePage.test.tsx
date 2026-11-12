@@ -5,10 +5,12 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, exportar } = vi.hoisted(() => ({ obtener: vi.fn(), exportar: vi.fn() }));
+const { obtener, exportar, exportarPdf } = vi.hoisted(() => ({
+  obtener: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
+}));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
-  obtenerAnalisis: obtener, descargarResultadosCsv: exportar,
+  obtenerAnalisis: obtener, descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf,
 }));
 vi.mock("../components/ReportCharts", () => ({
   Dispersion: () => <div data-testid="dispersion">Gráfico de dispersión</div>,
@@ -49,9 +51,10 @@ function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
 }
 
 beforeEach(() => {
-  obtener.mockReset(); exportar.mockReset();
+  obtener.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
   obtener.mockImplementation(async (id: number) => analysis(id));
   exportar.mockResolvedValue(undefined);
+  exportarPdf.mockResolvedValue(undefined);
 });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -92,16 +95,54 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByLabelText("Confianza < 0,40")).toBeTruthy();
   });
 
-  it("exporta los IDs seleccionados y permite imprimir sin mostrar éxito anticipado", async () => {
-    const print = vi.fn();
-    vi.stubGlobal("print", print);
+  it("exporta CSV y descarga PDF de los mismos IDs seleccionados sin llamar a imprimir", async () => {
+    const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
     render(<ReportePage analysisIds={[110, 111]} />);
     await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
-    fireEvent.click(screen.getByRole("button", { name: "Imprimir / PDF" }));
-    expect(print).toHaveBeenCalled();
-    vi.unstubAllGlobals();
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(exportarPdf).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it("muestra progreso, evita doble exportación y restablece los botones al descargar PDF", async () => {
+    let resolvePdf!: () => void;
+    exportarPdf.mockReturnValueOnce(new Promise<void>((resolve) => { resolvePdf = resolve; }));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    const busyPdf = screen.getByRole("button", { name: "Exportando PDF…" });
+    expect(busyPdf.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(busyPdf);
+    expect(exportarPdf).toHaveBeenCalledTimes(1);
+    resolvePdf();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Exportar PDF" }).hasAttribute("disabled")).toBe(false));
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("muestra el error del backend en PDF sin declarar éxito ni alterar la exportación CSV", async () => {
+    const { ApiError } = await import("../lib/api");
+    exportarPdf.mockRejectedValueOnce(new ApiError("No tienes permiso para exportar estos análisis.", 403));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No tienes permiso"));
+    expect(screen.getByRole("button", { name: "Exportar PDF" }).hasAttribute("disabled")).toBe(false);
+    expect(exportar).not.toHaveBeenCalled();
+  });
+
+  it("muestra mensaje seguro ante fallo inesperado del PDF y conserva CSV funcional", async () => {
+    exportarPdf.mockRejectedValueOnce(new Error("error de transporte simulado"));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo descargar el PDF."));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110] }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
 
   it("identifica análisis sin detecciones y deshabilita vista anotada ausente", async () => {

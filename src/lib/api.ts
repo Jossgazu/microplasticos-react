@@ -664,6 +664,46 @@ export async function descargarResultadosCsv(filters: { analisis?: number; muest
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** Descarga el PDF renderizado por Django, autenticado mediante fetchApi.
+ * No se reciben URLs externas ni se exponen los JWT en enlaces de descarga.
+ */
+export async function descargarReportePdf({ analisisIds }: { analisisIds: number[] }): Promise<void> {
+  if (!Array.isArray(analisisIds) || !analisisIds.length ||
+      analisisIds.some((id) => !Number.isSafeInteger(id) || id <= 0)) {
+    throw new ApiError("Selecciona al menos un análisis válido para exportar el PDF.", 400);
+  }
+
+  const params = new URLSearchParams({ analisis_ids: analisisIds.join(",") });
+  const response = await fetchApi("/resultados/exportar/pdf/?" + params.toString(), {
+    cache: "no-store",
+    headers: { Accept: "application/pdf" },
+  });
+  if (!response.ok) {
+    const payload = await leerPayload(response);
+    throw new ApiError(mensajeDeError(payload, response.status), response.status);
+  }
+  const contentType = response.headers.get("Content-Type")?.toLowerCase() || "";
+  if (!contentType.startsWith("application/pdf")) {
+    throw new ApiError("El servidor no devolvió un PDF válido.", 502);
+  }
+  const blob = await response.blob();
+  if (!blob.size) throw new ApiError("El servidor devolvió un PDF vacío.", 502);
+
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  try {
+    anchor.href = url;
+    anchor.download = analisisIds.length === 1
+      ? "reporte_analisis_" + analisisIds[0] + ".pdf"
+      : "reporte_analisis_seleccionados.pdf";
+    document.body.appendChild(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 
 export type DatasetVersion = {
   id_dataset: number;

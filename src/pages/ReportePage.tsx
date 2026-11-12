@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PageHeader, btnGhost } from "../components/app-ui";
 import { Dispersion, Histograma } from "../components/ReportCharts";
 import ImagenProtegida from "../components/ImagenProtegida";
-import { ApiError, descargarResultadosCsv, obtenerAnalisis, type Analisis } from "../lib/api";
+import { ApiError, descargarReportePdf, descargarResultadosCsv, obtenerAnalisis, type Analisis } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import {
   areasDetecciones, confianzaDetecciones, dispersionDetecciones, filasDeParticulas,
@@ -40,7 +40,7 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
   const [details, setDetails] = useState<Analisis[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
@@ -127,14 +127,28 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
   const tieneMascaras = particles.some((p) => p.fuente_color === "MASCARA" && p.segmentacion_xy?.length);
 
   async function exportarCsv() {
-    setExporting(true);
+    if (exporting) return;
+    setExporting("csv");
     setError("");
     try {
       await descargarResultadosCsv({ analisisIds: analysisIds });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el CSV.");
     } finally {
-      setExporting(false);
+      setExporting(null);
+    }
+  }
+
+  async function exportarPdf() {
+    if (exporting) return;
+    setExporting("pdf");
+    setError("");
+    try {
+      await descargarReportePdf({ analisisIds: analysisIds });
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el PDF.");
+    } finally {
+      setExporting(null);
     }
   }
 
@@ -164,8 +178,8 @@ export default function ReportePage({ analysisIds }: { analysisIds: number[] }) 
         accent={first.muestra.codigo}
         description={first.muestra.punto_monitoreo + " · " + details.length + " imagen(es) · " + first.modelo_version}
         actions={<div className="flex flex-wrap gap-3">
-          <button type="button" className={btnGhost} disabled={exporting} onClick={() => void exportarCsv()}>{exporting ? "Exportando…" : "Exportar CSV"}</button>
-          <button type="button" className={btnGhost} onClick={() => window.print()}>Imprimir / PDF</button>
+          <button type="button" className={btnGhost} disabled={Boolean(exporting)} onClick={() => void exportarCsv()}>{exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}</button>
+          <button type="button" className={btnGhost} disabled={Boolean(exporting)} onClick={() => void exportarPdf()}>{exporting === "pdf" ? "Exportando PDF…" : "Exportar PDF"}</button>
         </div>}
       />
       {error && <p role="alert" className="my-4 border-l-2 border-[var(--coral)] pl-3 text-sm">{error}</p>}
