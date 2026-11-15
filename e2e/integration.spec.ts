@@ -3,6 +3,14 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+// Esta suite necesita un Django local con BD de QA, worker/modelo y cuentas
+// administradoras sintéticas; Playwright por sí solo NO inicia ese backend.
+// La integración real de producción se acredita aparte con cuentas QA propias.
+test.skip(
+  process.env.PFC_INTEGRATION_LOCAL !== "1",
+  "Requiere backend local QA explícito: PFC_INTEGRATION_LOCAL=1",
+);
+
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(directory, "../..");
 const artifacts = path.resolve(directory, "../artifacts");

@@ -10,6 +10,7 @@ export default defineConfig({
   outputDir: "./artifacts/test-results",
   use: {
     baseURL: "http://localhost:7100",
+    channel: "chrome",
     viewport: { width: 1440, height: 1000 },
     headless: true,
     screenshot: "only-on-failure",

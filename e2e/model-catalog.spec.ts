@@ -19,7 +19,9 @@ test("catálogo YOLO: modelo predeterminado e importado, edición y activación"
     const path = new URL(req.url()).pathname;
     requests.push(req.method() + " " + path);
     let data: unknown;
-    if (path.endsWith("/auth/perfil/")) data = admin;
+    if (path.endsWith("/auth/csrf/")) data = { csrfToken: "csrf-modelos" };
+    else if (path.endsWith("/auth/token/refresh/")) data = { access: "test" };
+    else if (path.endsWith("/auth/perfil/")) data = admin;
     else if (path.endsWith("/datasets-analisis/")) data = [];
     else if (path.endsWith("/admin/modelos/")) data = modelos;
     else if (path.endsWith("/admin/modelos/importar/") && req.method() === "POST") {

@@ -22,6 +22,9 @@ const propietario = {
 };
 
 const dataset = {
+  id_dataset: 9,
+  nombre: "Lote de análisis LOTE-OTRO",
+  version: "lote-a1b2c3d4",
   id_muestra: 9,
   codigo: "LOTE-OTRO",
   punto_monitoreo: "Carumas",

@@ -247,7 +247,7 @@ export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup 
             <button type="button" className="min-h-11 border border-[var(--coral)] px-4 py-2 text-xs text-[var(--coral)] transition-colors hover:bg-[var(--coral)] hover:text-[var(--paper)] disabled:opacity-40"
               disabled={pendiente} onClick={() => abrirEliminacion(dataset)} aria-label={`Eliminar dataset ${dataset.codigo}`}>Eliminar dataset</button>
           </div>
-          {editing?.id === dataset.id_dataset && (
+          {editing !== null && editing.id === dataset.id_dataset && (
             <form onSubmit={(event) => void guardarEdicion(event)} className="border-t border-[var(--line-strong)] bg-[var(--paper-soft)] p-5" aria-label={`Editar datos de ${dataset.codigo}`}>
               <h2 className="font-display text-xl">Editar dataset «{editing.original}»</h2>
               <p className="mt-2 text-xs text-[var(--ink-soft)]">Propietario: {dataset.usuario?.nombre_completo || "Sin información"} · ID {dataset.usuario?.id_usuario ?? "—"}. Los análisis existentes se conservarán.</p>
