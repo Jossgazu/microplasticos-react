@@ -6,6 +6,7 @@ import {
   obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type DatasetAnalisisDetalle,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
+import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
 import {
   areasDetecciones, confianzaDetecciones, dispersionDetecciones, filasDeParticulas,
   histogramaAreas, histogramaConfianza, longitudCajaUm, mediana, numeroValido, UMBRAL_REVISION,
@@ -137,6 +138,11 @@ export default function ReportePage({
   const [escalaLog, setEscalaLog] = useState(true);
   const [tipo, setTipo] = useState("TODAS");
   const [soloRevision, setSoloRevision] = useState(false);
+  const cacheImagenes = useMemo(() => new CacheImagenesPrivadas(), []);
+
+  // El Blob se mantiene solo mientras se consulta este reporte. Al salir
+  // (incluido logout), se abortan precargas y se libera toda su memoria.
+  useEffect(() => () => cacheImagenes.limpiar(), [cacheImagenes]);
 
   useEffect(() => {
     let active = true;
@@ -183,6 +189,17 @@ export default function ReportePage({
   const scatter = useMemo(() => dispersionDetecciones(particles), [particles]);
   const first = details[0];
   const selected = details[Math.min(selectedImage, details.length - 1)];
+  useEffect(() => {
+    if (!selected) return;
+    // Evitar un GET al avanzar a la imagen vecina, sin precargar el lote entero.
+    for (const indice of [selectedImage + 1, selectedImage - 1]) {
+      const vecina = details[indice];
+      if (vecina) cacheImagenes.precargar(
+        vecina.particulas.length && vecina.ruta_imagen_segmentada
+          ? vecina.ruta_imagen_segmentada : vecina.ruta_imagen_original,
+      );
+    }
+  }, [cacheImagenes, details, selected, selectedImage]);
   // La tabla pertenece SIEMPRE a la micrografía que está abierta en el visor;
   // los indicadores y gráficos del lote siguen usando `particles` (global).
   const currentParticles = useMemo(() => particles.filter((item) =>
@@ -370,6 +387,7 @@ export default function ReportePage({
               <ImagenProtegida
                 key={urlImagen}
                 src={urlImagen}
+                cache={cacheImagenes}
                 alt={"Imagen del análisis " + selected.id_analisis}
                 className={zoom ? "block w-full" : "block max-h-[35rem] max-w-full object-contain"}
                 onLoad={(event) => setTamanoImagen({ ancho: event.currentTarget.naturalWidth, alto: event.currentTarget.naturalHeight })}
