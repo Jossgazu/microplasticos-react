@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ImagenProtegida from "./ImagenProtegida";
+import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
 
 const { descargar } = vi.hoisted(() => ({ descargar: vi.fn() }));
 vi.mock("../lib/api", () => ({ descargarImagenProtegida: descargar }));
@@ -105,5 +106,24 @@ describe("imágenes privadas: Blob autenticado y limpieza segura", () => {
     render(<ImagenProtegida src="/api/v1/private-media/analisis/24/original/" alt="Imagen" onError={onError} />);
     fireEvent.error(await screen.findByRole("img", { name: "Imagen" }));
     expect(onError).toHaveBeenCalledTimes(1);
+  });
+
+  it("con caché del reporte reutiliza el Blob al remontar, sin otro GET y revocando cada URL", async () => {
+    const cache = new CacheImagenesPrivadas();
+    descargar.mockResolvedValue(new Blob(["reutilizable"], { type: "image/png" }));
+    const src = "/api/v1/private-media/analisis/25/anotada/";
+    const vista = render(<ImagenProtegida src={src} alt="Imagen en caché" cache={cache} />);
+    await screen.findByRole("img", { name: "Imagen en caché" });
+    expect(descargar).toHaveBeenCalledTimes(1);
+    vista.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(1);
+
+    const segunda = render(<ImagenProtegida src={src} alt="Imagen en caché" cache={cache} />);
+    await screen.findByRole("img", { name: "Imagen en caché" });
+    expect(descargar).toHaveBeenCalledTimes(1);
+    expect(createObjectURL).toHaveBeenCalledTimes(2);
+    segunda.unmount();
+    expect(revokeObjectURL).toHaveBeenCalledTimes(2);
+    cache.limpiar();
   });
 });

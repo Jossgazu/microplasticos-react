@@ -5,13 +5,14 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, obtenerDataset, exportar, exportarPdf } = vi.hoisted(() => ({
-  obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
+const { obtener, obtenerDataset, exportar, exportarPdf, descargarImagen } = vi.hoisted(() => ({
+  obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(), descargarImagen: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   obtenerAnalisis: obtener, obtenerDatasetAnalisis: obtenerDataset,
   descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf,
+  descargarImagenProtegida: descargarImagen,
 }));
 vi.mock("../components/ReportCharts", () => ({
   Dispersion: () => <div data-testid="dispersion">Gráfico de dispersión</div>,
@@ -53,7 +54,7 @@ function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
 }
 
 beforeEach(() => {
-  obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
+  obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset(); descargarImagen.mockReset();
   obtener.mockImplementation(async (id: number) => analysis(id));
   obtenerDataset.mockImplementation(async (id: number) => ({
     id_dataset: id, id_muestra: 18,
@@ -61,6 +62,7 @@ beforeEach(() => {
   }));
   exportar.mockResolvedValue(undefined);
   exportarPdf.mockResolvedValue(undefined);
+  descargarImagen.mockResolvedValue(new Blob(["imagen QA"], { type: "image/png" }));
 });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -252,6 +254,22 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(within(tabla).queryByRole("button", { name: "#28" })).toBeNull();
     // Resumenes y gráficos siguen representando el lote, no solo la selección.
     expect(screen.getByText("En 2 imagen(es) analizadas.")).toBeTruthy();
+  });
+
+  it("precarga la siguiente micrografía con autenticación y limpia la caché al salir del reporte", async () => {
+    let resolveImagen!: (blob: Blob) => void;
+    descargarImagen.mockImplementationOnce(() =>
+      new Promise<Blob>((resolve) => { resolveImagen = resolve; }));
+    const vista = render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    await waitFor(() => expect(descargarImagen).toHaveBeenCalledWith(
+      "/api/v1/private-media/analisis/111/anotada/", expect.any(AbortSignal),
+    ));
+    const signal = descargarImagen.mock.calls[0][1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    vista.unmount();
+    expect(signal.aborted).toBe(true);
+    resolveImagen(new Blob(["tarde"]));
   });
 
   it("exporta CSV por IDs de análisis y descarga un solo PDF por el dataset de todas las imágenes", async () => {
