@@ -98,7 +98,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(obtenerDataset).toHaveBeenCalledWith(87, true);
   });
 
-  it("presenta un informe editorial con procedencia real y la tabla técnica como PRIMERA sección", async () => {
+  it("presenta un informe editorial con procedencia real, imagen primero y tabla después", async () => {
     obtenerDataset.mockResolvedValue({
       id_dataset: 87, id_muestra: 18, nombre: "Muestreo de laboratorio UV",
       estado: "EN_PROCESO", total_imagenes: 4,
@@ -121,7 +121,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText("4")).toBeTruthy();
     const secciones = screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent);
     expect(secciones.slice(0, 3)).toEqual([
-      "Detalle de detecciones", "Indicadores del lote", "Imagen analizada",
+      "Imagen analizada", "Detalle de detecciones", "Indicadores del lote",
     ]);
     expect(screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" })).toBeTruthy();
     expect(screen.getByRole("complementary", { name: "Ficha de la imagen analizada" })).toBeTruthy();
@@ -184,11 +184,11 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByTestId("dispersion")).toBeTruthy();
   });
 
-  it("muestra primero la tabla con Forma y Longitud, sin columnas de circularidad ni confianza", async () => {
+  it("muestra primero la imagen y luego la tabla con Forma y Longitud", async () => {
     render(<ReportePage analysisIds={[110]} />);
     const tituloTabla = await screen.findByRole("heading", { name: "Detalle de detecciones" });
     const tituloImagen = screen.getByRole("heading", { name: "Imagen analizada" });
-    expect(tituloTabla.compareDocumentPosition(tituloImagen) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tituloImagen.compareDocumentPosition(tituloTabla) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     expect(screen.getAllByRole("columnheader").map((cabecera) => cabecera.textContent)).toEqual([
       "ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB",
@@ -221,6 +221,37 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByRole("button", { name: "#5" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "#6" })).toBeTruthy();
     expect((screen.getByLabelText("Confianza < 0,40") as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("la tabla muestra SOLO las partículas de la imagen actual y se actualiza al cambiar de micrografía", async () => {
+    const segunda: Particula = {
+      ...baseParticle, id_particula: 28, clase_n4: "FRAGMENTO", confianza_n4: "0.88",
+    };
+    obtener.mockImplementation(async (id: number) => id === 111
+      ? analysis(111, [segunda])
+      : analysis(110, [baseParticle]));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    const btnSegunda = screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" });
+
+    expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#28" })).toBeNull();
+    expect(screen.getByText(/de 1 detecciones de la imagen 1\/2/)).toBeTruthy();
+
+    fireEvent.click(btnSegunda);
+    expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#5" })).toBeNull();
+    expect(screen.getByText(/de 1 detecciones de la imagen 2\/2/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "#28" })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Forma"), { target: { value: "FRAGMENTO" } });
+    expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 1 · 1 detecciones" }));
+    expect((screen.getByLabelText("Forma") as HTMLSelectElement).value).toBe("TODAS");
+    expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#28" })).toBeNull();
+    // Resumenes y gráficos siguen representando el lote, no solo la selección.
+    expect(screen.getByText("En 2 imagen(es) analizadas.")).toBeTruthy();
   });
 
   it("exporta CSV por IDs de análisis y descarga un solo PDF por el dataset de todas las imágenes", async () => {
@@ -355,7 +386,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(scrollIntoView).toHaveBeenCalled();
     expect(screen.getByText(/Selección: #5/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Confianza < 0,40"));
-    expect(screen.getByText(/2 detecciones · Página/)).toBeTruthy();
+    expect(screen.getByText(/1 detecciones · Página/)).toBeTruthy();
   });
 
   it("conserva selección de galería, modos original/anotado y zoom con ficha técnica disponible", async () => {

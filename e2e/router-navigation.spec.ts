@@ -38,7 +38,11 @@ test("deep link, volver/avanzar, refresh, reporte por URL y guardia admin", asyn
     const url = new URL(route.request().url());
     let results: unknown = [];
     let count: number | undefined;
-    if (url.pathname.endsWith("/auth/perfil/")) {
+    if (url.pathname.endsWith("/auth/csrf/")) {
+      results = { csrfToken: "csrf-navegacion" };
+    } else if (url.pathname.endsWith("/auth/token/refresh/")) {
+      results = { access: "mock-access" };
+    } else if (url.pathname.endsWith("/auth/perfil/")) {
       results = usuario;
     } else if (url.pathname.endsWith("/datasets-analisis/")) {
       datasetsCalls += 1;
@@ -89,9 +93,9 @@ test("deep link, volver/avanzar, refresh, reporte por URL y guardia admin", asyn
 
   await page.goto("/reporte?ids=13");
   await expect(page).toHaveURL(/\/reporte\?ids=13$/);
-  await expect(page.getByRole("heading", { name: "Muestra MUESTRA-QA" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Resultados MUESTRA-QA" })).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Muestra MUESTRA-QA" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Resultados MUESTRA-QA" })).toBeVisible();
 
   await page.goto("/admin/usuarios");
   await expect(page).toHaveURL(/\/panel$/);

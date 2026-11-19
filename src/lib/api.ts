@@ -77,6 +77,8 @@ export type Analisis = {
   modelo_version: string;
   id_tarea: string | null;
   fecha_analisis: string;
+  /** Nombre real de carga cuando está disponible; antes se guardaba solo UUID. */
+  nombre_archivo_original?: string;
   ruta_imagen_original: string | null;
   ruta_imagen_segmentada: string | null;
   canal_led: string;

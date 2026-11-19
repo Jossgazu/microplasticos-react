@@ -78,6 +78,9 @@ const imagenes = Array.from({ length: 20 }, (_, index) => {
 });
 
 const dataset = {
+  id_dataset: 7,
+  nombre: "LOTE-20-QA",
+  version: "lote-caso20",
   id_muestra: 7,
   codigo: "LOTE-20-QA",
   punto_monitoreo: "Laboratorio E2E",
@@ -316,6 +319,7 @@ test("el administrador ve datasets de diferentes usuarios sin mezclarlos con los
   };
   const propio = {
     ...dataset,
+    id_dataset: 8,
     id_muestra: 8,
     codigo: "LOTE-ADMIN",
     usuario: admin,
@@ -401,9 +405,28 @@ test("reporte consolidado muestra anotaciones correctas al cambiar entre las 20 
           punto_monitoreo: dataset.punto_monitoreo,
           fecha_colecta: dataset.fecha_colecta,
         },
-        total_particulas: 0,
-        resumen: { total: 0, fibra: 0, fragmento: 0, confianza_media: null },
-        particulas: [],
+        total_particulas: id,
+        resumen: { total: id, fibra: id, fragmento: 0, confianza_media: null },
+        particulas: Array.from({ length: id }, (_, index) => ({
+          id_particula: id * 1000 + index,
+          area_um2: "100.00",
+          perimetro_um: "40.00",
+          circularidad: "0.8000",
+          convexidad: "0.9000",
+          clase_n1: "NO_DETERMINADO",
+          confianza_n1: null,
+          clase_n2: null,
+          confianza_n2: null,
+          clase_n3: "ROJO",
+          confianza_n3: null,
+          clase_n4: "FIBRA",
+          confianza_n4: "0.9500",
+          bbox_xyxy: [1, 1, 11, 15],
+          segmentacion_xy: null,
+          color_rgb: [210, 55, 40],
+          fuente_color: "CAJA",
+          escala_um_por_pixel: "1.000000",
+        })),
       };
     } else {
       throw new Error(`Ruta inesperada en reporte: ${path}`);
@@ -423,7 +446,7 @@ test("reporte consolidado muestra anotaciones correctas al cambiar entre las 20 
   await page.getByRole("button", { name: "Original", exact: true }).click();
   await comprobarImagenPrivada(page, "Imagen del análisis 1", "original-1");
   for (let id = 2; id <= 20; id += 1) {
-    await page.getByRole("button", { name: `Imagen ${id} · 0 detecciones`, exact: true }).click();
+    await page.getByRole("button", { name: `Imagen ${id} · ${id} detecciones`, exact: true }).click();
     await comprobarImagenPrivada(page, `Imagen del análisis ${id}`, `anotada-${id}`);
   }
 });

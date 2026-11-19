@@ -38,7 +38,11 @@ test("Volver a datos: edita la muestra real vía PATCH, mantiene archivos y no d
     let results: unknown = [];
     let error: string | undefined;
 
-    if (pathname.endsWith("/auth/perfil/")) {
+    if (pathname.endsWith("/auth/csrf/")) {
+      results = { csrfToken: "csrf-test-edicion" };
+    } else if (pathname.endsWith("/auth/token/refresh/")) {
+      results = { access: "test-access" };
+    } else if (pathname.endsWith("/auth/perfil/")) {
       results = usuario;
     } else if (pathname.endsWith("/muestras/") && metodo === "POST") {
       posts += 1;

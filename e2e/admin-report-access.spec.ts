@@ -22,6 +22,9 @@ const propietario = {
 };
 
 const dataset = {
+  id_dataset: 9,
+  nombre: "LOTE-OTRO-USUARIO",
+  version: "lote-admin09",
   id_muestra: 9,
   codigo: "LOTE-OTRO-USUARIO",
   punto_monitoreo: "Carumas",
@@ -136,7 +139,7 @@ test("administrador abre informe consolidado e individual de datasets de otros u
 
   // Reporte del lote: el admin no necesita expandir ni ser propietario.
   await page.getByRole("button", { name: "Ver reporte", exact: true }).click();
-  await expect(page).toHaveURL(/\/reporte\?ids=/);
+  await expect(page).toHaveURL(/\/reporte\?dataset=9$/);
   await expect(page.getByRole("heading", { name: "Detalle de detecciones" })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Longitud de caja (µm*)" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Imagen del análisis 91" })).toHaveAttribute("src", /^blob:/);
