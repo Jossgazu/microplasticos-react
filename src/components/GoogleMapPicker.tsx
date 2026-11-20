@@ -246,7 +246,7 @@ export default function GoogleMapPicker({
 
       {!hayGoogleMapsConfigurado() ? (
         <p role="status" className="mt-4 border-l-2 border-[var(--ochre)] pl-3 text-sm text-[var(--ink-soft)]">
-          El mapa todavía no está configurado. Puedes seguir usando Punto de monitoreo, Latitud y Longitud manualmente.
+          El mapa todavía no está configurado. Puedes seguir usando Punto de monitoreo y las coordenadas geográficas o UTM manualmente.
         </p>
       ) : (
         <>
@@ -286,7 +286,7 @@ export default function GoogleMapPicker({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <p className="max-w-[57ch] text-xs text-[var(--ink-soft)]">
-              También puedes escribir las coordenadas manualmente arriba y pulsar este botón (accesible por teclado).
+              También puedes escribir las coordenadas geográficas manualmente arriba o aplicar valores UTM desde el formulario.
             </p>
             <button type="button" onClick={ubicarCoordenadas} className={btnGhost}
               disabled={disabled || estado !== "listo"}>

@@ -16,6 +16,30 @@ const PAGE_SIZE = 20;
 const EMPTY_ANALYSIS_IDS: number[] = [];
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
+const SIN_CASILLA = "SIN_CASILLA";
+
+function bboxValida(bbox?: number[] | null): bbox is [number, number, number, number] {
+  return Boolean(bbox && bbox.length === 4 && bbox.every(Number.isFinite) &&
+    bbox[2] > bbox[0] && bbox[3] > bbox[1]);
+}
+
+function idCasillaValido(id?: number | null): id is number {
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+}
+
+function etiquetaCasilla(id: number, etiqueta?: string | null) {
+  return etiqueta?.trim() || `Casilla #${id}`;
+}
+
+/** WGS84 en grados: el signo decide el hemisferio, sin confundirlo con UTM. */
+function coordenadaGeografica(valor: string | null | undefined, eje: "latitud" | "longitud"): string {
+  if (valor === null || valor === undefined || String(valor).trim() === "") return "No registrada";
+  const grados = Number(valor);
+  if (!Number.isFinite(grados) || Math.abs(grados) > (eje === "latitud" ? 90 : 180)) return "No registrada";
+  const rumbo = grados === 0 ? (eje === "latitud" ? "Ecuador" : "Greenwich")
+    : eje === "latitud" ? (grados > 0 ? "N" : "S") : (grados > 0 ? "E" : "O");
+  return `${Math.abs(grados).toFixed(6)}° ${rumbo}`;
+}
 
 type DatosReporte = { details: Analisis[]; datasetId: number | null; dataset: DatasetAnalisisDetalle | null };
 
@@ -127,7 +151,7 @@ export default function ReportePage({
   const [loadedDatasetId, setLoadedDatasetId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
+  const [exporting, setExporting] = useState<"csv" | "csv-casillas" | "pdf" | null>(null);
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
@@ -137,6 +161,9 @@ export default function ReportePage({
   const [zoom, setZoom] = useState(false);
   const [escalaLog, setEscalaLog] = useState(true);
   const [tipo, setTipo] = useState("TODAS");
+  const [casillaFiltro, setCasillaFiltro] = useState("TODAS");
+  const [mostrarCasillas, setMostrarCasillas] = useState(true);
+  const [mostrarParticulas, setMostrarParticulas] = useState(true);
   const [soloRevision, setSoloRevision] = useState(false);
   const cacheImagenes = useMemo(() => new CacheImagenesPrivadas(), []);
 
@@ -157,6 +184,9 @@ export default function ReportePage({
     setSelectedParticle(null);
     setTamanoImagen(null);
     setTipo("TODAS");
+    setCasillaFiltro("TODAS");
+    setMostrarCasillas(true);
+    setMostrarParticulas(true);
     setSoloRevision(false);
     setErroresImagen({});
     setModoImagen("anotada");
@@ -206,6 +236,8 @@ export default function ReportePage({
     item.id_analisis === selected?.id_analisis
   ), [particles, selected?.id_analisis]);
   const modelos = [...new Set(details.map((item) => item.modelo_version).filter(Boolean))];
+  const modelosCasillas = [...new Set(details.map((item) => item.modelo_casillas_version).filter((value): value is string => Boolean(value)))];
+  const estadosCasillas = [...new Set(details.map((item) => item.estado_casillas).filter((value): value is string => Boolean(value)))];
   const canales = [...new Set(details.map((item) => item.canal_led).filter(Boolean))];
   const estadoRegistro = dataset?.estado
     ? dataset.estado.replaceAll("_", " ").toLowerCase()
@@ -220,6 +252,11 @@ export default function ReportePage({
   }, [particles]);
   const tiposImagen = useMemo(() => [...new Set(currentParticles.map((p) => p.clase_n4))]
     .sort(), [currentParticles]);
+  const casillasImagen = useMemo(() => (Array.isArray(selected?.casillas) ? selected.casillas : [])
+    .filter((casilla) => idCasillaValido(casilla.id_casilla)), [selected]);
+  const idsCasillasImagen = useMemo(() => new Set(casillasImagen.map((casilla) => casilla.id_casilla)), [casillasImagen]);
+  const haySinCasilla = currentParticles.some((particula) =>
+    !idCasillaValido(particula.id_casilla) || !idsCasillasImagen.has(particula.id_casilla));
   const colores = useMemo(() => {
     const counts = new Map<string, number>();
     particles.forEach((particle) => {
@@ -229,8 +266,11 @@ export default function ReportePage({
   }, [particles]);
   const filtradas = useMemo(() => currentParticles.filter((particle) =>
     (tipo === "TODAS" || particle.clase_n4 === tipo) &&
+    (casillaFiltro === "TODAS" || (casillaFiltro === SIN_CASILLA
+      ? !idCasillaValido(particle.id_casilla) || !idsCasillasImagen.has(particle.id_casilla)
+      : particle.id_casilla === Number(casillaFiltro))) &&
     (!soloRevision || (numeroValido(particle.confianza_n4) ?? 1) < UMBRAL_REVISION)
-  ), [currentParticles, tipo, soloRevision]);
+  ), [currentParticles, tipo, casillaFiltro, idsCasillasImagen, soloRevision]);
   const totalPages = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE));
   const rows = filtradas.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const erroresSeleccion = selected ? erroresImagen[selected.id_analisis] : undefined;
@@ -247,20 +287,21 @@ export default function ReportePage({
   const sinAnotacion = selected?.estado === "COMPLETADO" && !sinDetecciones && !anotadaDisponible;
   const marcada = selected?.particulas.find((p) => p.id_particula === selectedParticle);
   const bbox = marcada?.bbox_xyxy;
-  const bboxValida = bbox && bbox.length === 4 && bbox.every((valor) => Number.isFinite(valor)) &&
-    bbox[2] > bbox[0] && bbox[3] > bbox[1];
+  const bboxSeleccionadaValida = bboxValida(bbox);
   const poligono = marcada?.segmentacion_xy;
   const poligonoValido = Boolean(poligono && poligono.length >= 3 && poligono.every(
     (p) => p.length === 2 && p.every((v) => Number.isFinite(v)),
   ));
   const tieneMascaras = particles.some((p) => p.fuente_color === "MASCARA" && p.segmentacion_xy?.length);
 
-  async function exportarCsv() {
+  async function exportarCsv(formato: "laboratorio" | "casillas" = "laboratorio") {
     if (exporting) return;
-    setExporting("csv");
+    setExporting(formato === "casillas" ? "csv-casillas" : "csv");
     setError("");
     try {
-      await descargarResultadosCsv({ analisisIds: details.map((item) => item.id_analisis) });
+      await descargarResultadosCsv({ analisisIds: details.map((item) => item.id_analisis),
+        ...(formato === "casillas" ? { formato: "casillas" as const } : {}),
+      });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el CSV.");
     } finally {
@@ -286,6 +327,7 @@ export default function ReportePage({
     setSelectedImage(indice);
     setPage(0);
     setTipo("TODAS");
+    setCasillaFiltro("TODAS");
     setSoloRevision(false);
     setSelectedParticle(null);
     setTamanoImagen(null);
@@ -333,8 +375,14 @@ export default function ReportePage({
           <div className="flex flex-wrap items-end gap-2 lg:justify-end" aria-label="Exportaciones del informe">
             <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting)} onClick={() => void exportarCsv()}
-              title="Formato de laboratorio: Línea, Cuadrado, Cantidad, Tipo, Color y dimensiones disponibles. El volumen requiere medición 3D.">
+              title="Formato de laboratorio de 9 columnas exactas: Línea, Cuadrado, Cantidad, Tipo, Color y dimensiones disponibles. El volumen requiere medición 3D.">
               {exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}
+            </button>
+            <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={Boolean(exporting) || !details.some((item) => Boolean(item.casillas?.length))}
+              onClick={() => void exportarCsv("casillas")}
+              title="Formato extendido: agrega la casilla detectada y la cantidad de partículas de esa casilla. La identificación es ordinal, no el código físico de cuadrícula.">
+              {exporting === "csv-casillas" ? "Exportando casillas…" : "CSV con casillas"}
             </button>
             <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>
@@ -356,6 +404,17 @@ export default function ReportePage({
           </p>
           <p>Canal LED: <span className="font-medium text-[var(--ink)]">{canales.join(", ") || "No registrado"}</span> · Primer análisis: {formatDate(first.fecha_analisis, true)}</p>
         </div>
+        <p className="border-b border-[var(--line)] py-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">
+          Modelo auxiliar de casillas: <span className="font-medium text-[var(--ink)]">{modelosCasillas.join(" · ") || "No registrado"}</span>
+          <span className="mx-2" aria-hidden="true">·</span>
+          Estado del detector de casillas: <span className="font-medium text-[var(--ink)]">{estadosCasillas.map((estado) => estado.replaceAll("_", " ").toLowerCase()).join(" · ") || "No registrado"}</span>
+        </p>
+        <p className="border-b border-[var(--line)] py-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">
+          Coordenadas geográficas WGS84 del punto de monitoreo:
+          <span className="ml-2 font-medium text-[var(--ink)]">Latitud N/S: {coordenadaGeografica(dataset?.latitud, "latitud")}</span>
+          <span className="mx-2" aria-hidden="true">·</span>
+          <span className="font-medium text-[var(--ink)]">Longitud E/O: {coordenadaGeografica(dataset?.longitud, "longitud")}</span>
+        </p>
       </header>
       {error && <p role="alert" className="my-5 border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">{error}</p>}
 
@@ -376,6 +435,19 @@ export default function ReportePage({
               <button type="button" onClick={() => setZoom((z) => !z)} aria-pressed={zoom}
                 className="min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10">{zoom ? "Ajustar" : "Ampliar"}</button>
             </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--line-strong)] bg-[var(--paper-soft)] px-4 py-3 text-xs sm:px-6" aria-label="Capas de detección">
+            <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={mostrarCasillas && casillasImagen.length > 0}
+                onChange={(event) => setMostrarCasillas(event.target.checked)} disabled={!casillasImagen.length} />
+              Mostrar casillas ({casillasImagen.length})
+            </label>
+            <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={mostrarParticulas && selected.particulas.length > 0}
+                onChange={(event) => setMostrarParticulas(event.target.checked)} disabled={!selected.particulas.length} />
+              Mostrar partículas ({selected.particulas.length})
+            </label>
+            <span className="text-[11px] text-[var(--ink-soft)]">Casillas en verde · partículas en ámbar. Capas sobre la imagen original o anotada.</span>
           </div>
           <div className="grid lg:grid-cols-[minmax(0,1fr)_290px]">
             <figure className="min-w-0 bg-[#182521]">
@@ -403,14 +475,51 @@ export default function ReportePage({
                   }));
                 }}
               />
-              {poligonoValido && tamanoImagen ? (
+              {mostrarCasillas && tamanoImagen && casillasImagen.length > 0 && (
+                <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Casillas detectadas" data-testid="capa-casillas">
+                  {casillasImagen.map((casilla) => {
+                    const coordenadas = casilla.bbox_xyxy;
+                    if (!bboxValida(coordenadas)) return null;
+                    const destacada = casillaFiltro === "TODAS" || casillaFiltro === String(casilla.id_casilla);
+                    return <g key={casilla.id_casilla} opacity={destacada ? 1 : 0.25}>
+                      <title>{etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)} · {casilla.cantidad_particulas} partículas</title>
+                      <rect x={coordenadas[0]} y={coordenadas[1]} width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
+                        stroke="#4aefc3" strokeWidth={Math.max(2, tamanoImagen.ancho / 400)} strokeDasharray={`${Math.max(5, tamanoImagen.ancho / 100)} ${Math.max(3, tamanoImagen.ancho / 200)}`}
+                        fill="#4aefc3" fillOpacity="0.07" />
+                      <text x={coordenadas[0] + 3} y={Math.max(14, coordenadas[1] - 5)}
+                        fill="#4aefc3" stroke="#182521" strokeWidth={Math.max(2, tamanoImagen.ancho / 450)}
+                        paintOrder="stroke" fontSize={Math.max(12, tamanoImagen.ancho / 80)} fontWeight="bold">
+                        {etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)}
+                      </text>
+                    </g>;
+                  })}
+                </svg>
+              )}
+              {mostrarParticulas && tamanoImagen && selected.particulas.length > 0 && (
+                <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Partículas detectadas" data-testid="capa-particulas">
+                  {selected.particulas.map((particula) => {
+                    const coordenadas = particula.bbox_xyxy;
+                    if (!bboxValida(coordenadas) || particula.id_particula === selectedParticle) return null;
+                    const destacada = casillaFiltro === "TODAS" || (casillaFiltro === SIN_CASILLA
+                      ? !idCasillaValido(particula.id_casilla) || !idsCasillasImagen.has(particula.id_casilla)
+                      : particula.id_casilla === Number(casillaFiltro));
+                    return <rect key={particula.id_particula} x={coordenadas[0]} y={coordenadas[1]}
+                      width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
+                      stroke="#f0bf5d" strokeWidth={Math.max(1.5, tamanoImagen.ancho / 700)}
+                      strokeOpacity={destacada ? 0.95 : 0.2} fill="none" />;
+                  })}
+                </svg>
+              )}
+              {mostrarParticulas && poligonoValido && tamanoImagen ? (
                 <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
                   className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Contorno de segmentación seleccionado">
                   <polygon points={poligono!.map((p) => p.join(",")).join(" ")}
                     stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)}
                     strokeLinejoin="round" fill="#e9a51c" fillOpacity="0.20" />
                 </svg>
-              ) : bboxValida && tamanoImagen && (
+              ) : mostrarParticulas && bboxSeleccionadaValida && tamanoImagen && (
                 <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
                   className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Detección seleccionada">
                   <rect x={bbox[0]} y={bbox[1]} width={bbox[2] - bbox[0]} height={bbox[3] - bbox[1]}
@@ -432,6 +541,9 @@ export default function ReportePage({
                 {[
                   ["Estado", selected.estado.replaceAll("_", " ").toLowerCase()],
                   ["Modelo", selected.modelo_version || "No registrado"],
+                  ["Modelo casillas", selected.modelo_casillas_version || "No registrado"],
+                  ["Estado casillas", selected.estado_casillas?.replaceAll("_", " ").toLowerCase() || "No registrado"],
+                  ["Casillas", String(casillasImagen.length)],
                   ["Canal LED", selected.canal_led || "No registrado"],
                   ["Analizado", formatDate(selected.fecha_analisis, true)],
                   ["Partículas", String(selected.particulas.length)],
@@ -444,6 +556,9 @@ export default function ReportePage({
                   </div>
                 ))}
               </dl>
+              {!casillasImagen.length && <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+                {selected.estado_casillas ? "No hay casillas registradas para esta imagen; consulta el estado del detector auxiliar." : "Este análisis no contiene resultados del detector de casillas."}
+              </p>}
               {details.length > 1 && <div className="mt-5">
                 <h4 className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Imágenes del lote</h4>
                 <div className="mt-3 max-h-64 space-y-1 overflow-y-auto" aria-label="Seleccionar imagen del lote">
@@ -465,7 +580,10 @@ export default function ReportePage({
               {erroresSeleccion?.original && !anotadaDisponible && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-xs leading-relaxed text-[var(--coral)]">Tampoco fue posible cargar la imagen original. Comprueba el almacenamiento de archivos del servidor.</p>}
               {marcada && <div className="mt-5 space-y-3 border-t border-[var(--line-strong)] pt-4 text-sm">
                 <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Partícula seleccionada</p>
-                <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxValida ? " · Sin coordenadas guardadas" : ""}</p>
+                <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxSeleccionadaValida ? " · Sin coordenadas guardadas" : ""}</p>
+                <p className="text-xs text-[var(--ink-soft)]">Casilla: {idCasillaValido(marcada.id_casilla) && idsCasillasImagen.has(marcada.id_casilla)
+                  ? etiquetaCasilla(marcada.id_casilla, casillasImagen.find((casilla) => casilla.id_casilla === marcada.id_casilla)?.etiqueta)
+                  : "Sin casilla asociada"}</p>
                 <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
                 {poligonoValido ? <details className="border-t border-[var(--line)] py-3">
                   <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
@@ -480,7 +598,7 @@ export default function ReportePage({
 
       <section aria-label="Registro técnico de detecciones" className="mt-10">
         <SeccionCabecera numeroSeccion="02 / REGISTRO" titulo="Detalle de detecciones"
-          descripcion="Partículas de la imagen abierta arriba, no del lote completo. Seleccione un identificador para localizarlo en la micrografía." />
+          descripcion="Partículas de la imagen abierta arriba, no del lote completo. Filtre por casilla o seleccione un identificador para localizarlo en la micrografía." />
         <div className="flex flex-wrap items-end justify-between gap-4 bg-[var(--paper-soft)] px-4 py-4 sm:px-5">
           <div>
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.13em] text-[var(--ink-soft)]">Resultados de la consulta</p>
@@ -497,12 +615,23 @@ export default function ReportePage({
                 {tiposImagen.map((forma) => <option key={forma} value={forma}>{titleCase(forma)}</option>)}
               </select>
             </label>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              Casilla
+              <select className="min-h-10 max-w-56 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--petrol)]"
+                value={casillaFiltro} onChange={(event) => { setCasillaFiltro(event.target.value); setSelectedParticle(null); setPage(0); }}>
+                <option value="TODAS">Todas</option>
+                {casillasImagen.map((casilla) => <option key={casilla.id_casilla} value={String(casilla.id_casilla)}>
+                  {etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)} ({casilla.cantidad_particulas})
+                </option>)}
+                {haySinCasilla && <option value={SIN_CASILLA}>Sin casilla asignada</option>}
+              </select>
+            </label>
             <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs">
               <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={soloRevision} onChange={(event) => { setSoloRevision(event.target.checked); setPage(0); }} />
               Confianza &lt; 0,40
             </label>
-            {(tipo !== "TODAS" || soloRevision) && <button type="button" className="min-h-10 text-xs text-[var(--petrol)] underline underline-offset-4"
-              onClick={() => { setTipo("TODAS"); setSoloRevision(false); setPage(0); }}>Limpiar filtros</button>}
+            {(tipo !== "TODAS" || casillaFiltro !== "TODAS" || soloRevision) && <button type="button" className="min-h-10 text-xs text-[var(--petrol)] underline underline-offset-4"
+              onClick={() => { setTipo("TODAS"); setCasillaFiltro("TODAS"); setSoloRevision(false); setPage(0); }}>Limpiar filtros</button>}
           </div>
         </div>
         <p className="border-x border-[var(--line)] px-4 py-2 text-[11px] text-[var(--ink-soft)] sm:hidden">

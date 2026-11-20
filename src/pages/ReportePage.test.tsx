@@ -103,7 +103,7 @@ describe("reporte de análisis y exportación CP-08", () => {
   it("presenta un informe editorial con procedencia real, imagen primero y tabla después", async () => {
     obtenerDataset.mockResolvedValue({
       id_dataset: 87, id_muestra: 18, nombre: "Muestreo de laboratorio UV",
-      estado: "EN_PROCESO", total_imagenes: 4,
+      estado: "EN_PROCESO", total_imagenes: 4, latitud: "-16.409047", longitud: "-71.537451",
       analisis: [
         { id_analisis: 110, estado: "COMPLETADO" },
         { id_analisis: 111, estado: "COMPLETADO" },
@@ -121,6 +121,8 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getAllByText("bestv2-qa").length).toBeGreaterThan(0);
     expect(screen.getByText("en proceso")).toBeTruthy();
     expect(screen.getByText("4")).toBeTruthy();
+    expect(screen.getByText("Latitud N/S: 16.409047° S")).toBeTruthy();
+    expect(screen.getByText("Longitud E/O: 71.537451° O")).toBeTruthy();
     const secciones = screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent);
     expect(secciones.slice(0, 3)).toEqual([
       "Imagen analizada", "Detalle de detecciones", "Indicadores del lote",
@@ -256,6 +258,92 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText("En 2 imagen(es) analizadas.")).toBeTruthy();
   });
 
+  it("superpone casillas y partículas en capas independientes y muestra la trazabilidad auxiliar", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, [baseParticle, { ...baseParticle, id_particula: 6, id_casilla: 2 }]),
+      modelo_casillas_version: "casillas-det-v1", estado_casillas: "COMPLETADO",
+      casillas: [
+        { id_casilla: 1, etiqueta: "C-01", bbox_xyxy: [5, 5, 150, 125], confianza: 0.91, cantidad_particulas: 1 },
+        { id_casilla: 2, etiqueta: "C-02", bbox_xyxy: [200, 5, 380, 125], confianza: 0.88, cantidad_particulas: 1 },
+      ],
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getAllByText("casillas-det-v1").length).toBeGreaterThan(0);
+    const ficha = screen.getByRole("complementary", { name: "Ficha de la imagen analizada" });
+    expect(within(ficha).getByText("Estado casillas")).toBeTruthy();
+    expect(within(ficha).getAllByText("completado")).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    expect(screen.getByTestId("capa-casillas").querySelectorAll("rect")).toHaveLength(2);
+    expect(screen.getByTestId("capa-particulas").querySelectorAll("rect")).toHaveLength(2);
+    fireEvent.click(screen.getByLabelText("Mostrar casillas (2)"));
+    expect(screen.queryByTestId("capa-casillas")).toBeNull();
+    expect(screen.getByTestId("capa-particulas")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Mostrar partículas (2)"));
+    expect(screen.queryByTestId("capa-particulas")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mostrar casillas (2)"));
+    expect(screen.getByTestId("capa-casillas")).toBeTruthy();
+    expect(screen.queryByTestId("capa-particulas")).toBeNull();
+  });
+
+  it("filtra la tabla por casilla solo de la micrografía actual y reinicia la selección al cambiarla", async () => {
+    obtener.mockImplementation(async (id: number) => id === 111 ? {
+      ...analysis(111, [{ ...baseParticle, id_particula: 28, id_casilla: 3 }]),
+      casillas: [{ id_casilla: 3, etiqueta: "B-03", bbox_xyxy: [30, 30, 90, 95], confianza: 0.9, cantidad_particulas: 1 }],
+    } : {
+      ...analysis(110, [
+        { ...baseParticle, id_casilla: 1 },
+        { ...baseParticle, id_particula: 6, id_casilla: 2 },
+        { ...baseParticle, id_particula: 7, id_casilla: null },
+      ]),
+      casillas: [
+        { id_casilla: 1, etiqueta: "A-01", bbox_xyxy: [10, 20, 40, 60], confianza: 0.9, cantidad_particulas: 1 },
+        { id_casilla: 2, etiqueta: "A-02", bbox_xyxy: [50, 20, 90, 60], confianza: 0.8, cantidad_particulas: 1 },
+      ],
+    });
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    const filtro = screen.getByLabelText("Casilla") as HTMLSelectElement;
+    expect(filtro.querySelector('option[value="2"]')?.textContent).toContain("A-02");
+    fireEvent.change(filtro, { target: { value: "2" } });
+    expect(within(tabla).getByRole("button", { name: "#6" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#5" })).toBeNull();
+    fireEvent.change(filtro, { target: { value: "SIN_CASILLA" } });
+    expect(within(tabla).getByRole("button", { name: "#7" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }));
+    expect(filtro.value).toBe("TODAS");
+    expect(filtro.querySelector('option[value="1"]')).toBeNull();
+    expect(filtro.querySelector('option[value="3"]')?.textContent).toContain("B-03");
+    expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#7" })).toBeNull();
+  });
+
+  it("distingue ausencia de casillas y error auxiliar; nunca dibuja coordenadas inválidas", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, []),
+      estado_casillas: "ERROR", modelo_casillas_version: "casillas-det-v1", casillas: [],
+    });
+    const vista = render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByLabelText("Mostrar casillas (0)").hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText(/No hay casillas registradas para esta imagen/)).toBeTruthy();
+    expect(within(screen.getByRole("complementary", { name: "Ficha de la imagen analizada" })).getByText("error")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
+    vista.unmount();
+
+    obtener.mockResolvedValue({
+      ...analysis(110),
+      casillas: [{ id_casilla: 1, etiqueta: "Dañada", bbox_xyxy: [35, 20, 10, 60], confianza: 0.7, cantidad_particulas: 1 }],
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    expect(screen.getByTestId("capa-casillas").querySelectorAll("rect")).toHaveLength(0);
+  });
+
   it("precarga la siguiente micrografía con autenticación y limpia la caché al salir del reporte", async () => {
     let resolveImagen!: (blob: Blob) => void;
     descargarImagen.mockImplementationOnce(() =>
@@ -283,6 +371,21 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(obtener).toHaveBeenCalledWith(110);
     expect(obtener).toHaveBeenCalledWith(111);
     expect(print).not.toHaveBeenCalled();
+  });
+
+  it("conserva CSV normal de nueve columnas y permite exportación extendida de casillas", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110),
+      casillas: [{ id_casilla: 14, etiqueta: "Casilla 1", bbox_xyxy: [0, 0, 100, 100], confianza: 0.95, cantidad_particulas: 1 }],
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    const extendido = screen.getByRole("button", { name: "CSV con casillas" });
+    expect(extendido.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(extendido);
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110], formato: "casillas" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110] }));
   });
 
   it("usa id_dataset del DTO, distinto de id_muestra e id_analisis, al descargar una imagen", async () => {

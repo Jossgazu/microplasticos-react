@@ -348,6 +348,13 @@ describe("API: permisos, sesión y archivos privados", () => {
     await expect(descargarResultadosCsv({ analisis: 18 })).rejects.toMatchObject({ status: 403 });
   });
 
+  it("solicita formato CSV de casillas solo cuando se pide explícitamente", async () => {
+    fetchMock().mockResolvedValueOnce(new Response(new Blob(["csv"], { type: "text/csv" }), { status: 200 }));
+    await descargarResultadosCsv({ analisisIds: [18, 19], formato: "casillas" });
+    expect(requests()[0].url).toContain("formato=casillas");
+    expect(anchorClick).toHaveBeenCalledTimes(1);
+  });
+
   it("no toma tokens ajenos al renovar: un refresh rechazado invalida la sesión local", async () => {
     const expired = vi.fn();
     window.addEventListener("microplasticos:session-expired", expired);
