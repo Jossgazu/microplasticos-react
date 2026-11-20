@@ -47,6 +47,8 @@ export type MuestraInput = {
 
 export type Particula = {
   id_particula: number;
+  /** Casilla asignada dentro de la imagen; null cuando no hay asociación. */
+  id_casilla?: number | null;
   area_um2: string;
   perimetro_um: string;
   circularidad: string;
@@ -68,6 +70,16 @@ export type Particula = {
   escala_um_por_pixel?: string | number | null;
 };
 
+/** Casilla detectada por el modelo auxiliar en coordenadas de la imagen original. */
+export type Casilla = {
+  id_casilla: number;
+  etiqueta: string;
+  bbox_xyxy: number[] | null;
+  /** DRF DecimalField se serializa como cadena por defecto. */
+  confianza: string | number | null;
+  cantidad_particulas: number;
+};
+
 export type Analisis = {
   id_analisis: number;
   /** Identificador del lote DATASETM; distinto de muestra.id_muestra. */
@@ -75,6 +87,10 @@ export type Analisis = {
   fk_dataset?: number | null;
   muestra: Pick<Muestra, "id_muestra" | "codigo" | "punto_monitoreo" | "fecha_colecta">;
   modelo_version: string;
+  /** Ausentes en análisis históricos procesados antes del detector de casillas. */
+  modelo_casillas_version?: string | null;
+  estado_casillas?: string | null;
+  casillas?: Casilla[] | null;
   id_tarea: string | null;
   fecha_analisis: string;
   /** Nombre real de carga cuando está disponible; antes se guardaba solo UUID. */
@@ -675,11 +691,12 @@ export async function seguirAnalisis(
   throw new ApiError("La consulta del análisis tardó demasiado. Puedes reanudarla sin subir de nuevo la imagen.");
 }
 
-export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[] }): Promise<void> {
+export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[]; formato?: "laboratorio" | "casillas" | "tecnico" }): Promise<void> {
   const params = new URLSearchParams();
   if (filters.analisis) params.set("analisis", String(filters.analisis));
   if (filters.muestra) params.set("muestra", filters.muestra);
   if (filters.analisisIds?.length) params.set("analisis_ids", filters.analisisIds.join(","));
+  if (filters.formato) params.set("formato", filters.formato);
   const response = await fetchApi(`/resultados/exportar/?${params.toString()}`);
   if (!response.ok) {
     const payload = await leerPayload(response);
@@ -689,7 +706,9 @@ export async function descargarResultadosCsv(filters: { analisis?: number; muest
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement("a");
   anchor.href = url;
-  anchor.download = filters.muestra ? `resultados_${filters.muestra}.csv` : filters.analisisIds?.length === 1 ? `resultados_analisis_${filters.analisisIds[0]}.csv` : "resultados_analisis_seleccionados.csv";
+  const baseNombre = filters.muestra ? `resultados_${filters.muestra}` : filters.analisisIds?.length === 1
+    ? `resultados_analisis_${filters.analisisIds[0]}` : "resultados_analisis_seleccionados";
+  anchor.download = `${baseNombre}${filters.formato === "casillas" ? "_casillas" : ""}.csv`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

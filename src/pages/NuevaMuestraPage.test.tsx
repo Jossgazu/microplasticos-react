@@ -90,4 +90,53 @@ describe("formulario de muestra", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudieron guardar"));
     expect(nav).not.toHaveBeenCalled();
   });
+
+  it("aclara Norte/Sur y Este/Oeste sin alterar el contrato geográfico con Django", async () => {
+    const sample = { ...EMPTY_SAMPLE, codigo: "QA-GEO", fecha: "2026-11-20", punto: "Arequipa", lat: "-16.409047", lng: "-71.537451" };
+    crear.mockResolvedValue(toAPI(sample));
+    const { nav } = setup(sample);
+    expect(screen.getByText(/Latitud · Norte \(\+\) \/ Sur/)).toBeTruthy();
+    expect(screen.getByText(/Longitud · Este \(\+\) \/ Oeste/)).toBeTruthy();
+    expect(screen.getByText(/Sur \(S\)/)).toBeTruthy();
+    expect(screen.getByText(/Oeste \(O\)/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continuar a carga" }));
+    await waitFor(() => expect(nav).toHaveBeenCalledWith("cargar"));
+    expect(crear).toHaveBeenCalledWith(expect.objectContaining({ latitud: -16.409047, longitud: -71.537451 }));
+  });
+
+  it("permite registrar UTM 19S Este/Norte convirtiendo a grados WGS84 para la API", async () => {
+    const sample = { ...EMPTY_SAMPLE, codigo: "QA-UTM", fecha: "2026-11-20", punto: "Arequipa" };
+    crear.mockImplementation(async (datos: { latitud: number; longitud: number }) => ({
+      ...toAPI(sample), latitud: datos.latitud, longitud: datos.longitud,
+    }));
+    const { nav } = setup(sample);
+    fireEvent.click(screen.getByLabelText("UTM (Este / Norte)"));
+    fireEvent.change(screen.getByPlaceholderText("228998.38"), { target: { value: "228998.38" } });
+    fireEvent.change(screen.getByPlaceholderText("8184121.25"), { target: { value: "8184121.25" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continuar a carga" }));
+    await waitFor(() => expect(nav).toHaveBeenCalledWith("cargar"));
+    const datos = crear.mock.lastCall?.[0];
+    expect(datos?.latitud).toBeCloseTo(-16.409047, 5);
+    expect(datos?.longitud).toBeCloseTo(-71.537451, 5);
+  });
+
+  it("impide guardar UTM incompletas y no inventa la ubicación de una muestra", () => {
+    const sample = { ...EMPTY_SAMPLE, codigo: "QA-MAL", fecha: "2026-11-20", punto: "Arequipa" };
+    setup(sample);
+    fireEvent.click(screen.getByLabelText("UTM (Este / Norte)"));
+    fireEvent.change(screen.getByPlaceholderText("228998.38"), { target: { value: "228998" } });
+    fireEvent.click(screen.getByRole("button", { name: "Continuar a carga" }));
+    expect(screen.getByRole("alert").textContent).toContain("Completa ambas coordenadas UTM");
+    expect(crear).not.toHaveBeenCalled();
+  });
+
+  it("conserva las coordenadas geográficas al cambiar entre ambos formatos", () => {
+    const sample = { ...EMPTY_SAMPLE, codigo: "QA-FORM", fecha: "2026-11-20", punto: "Arequipa", lat: "-16.409047", lng: "-71.537451" };
+    setup(sample);
+    fireEvent.click(screen.getByLabelText("UTM (Este / Norte)"));
+    expect((screen.getByPlaceholderText("228998.38") as HTMLInputElement).value).toBe("228998.38");
+    fireEvent.click(screen.getByLabelText("Geográficas (Latitud / Longitud)"));
+    expect(Number((screen.getByPlaceholderText("-16.72") as HTMLInputElement).value)).toBeCloseTo(-16.409047, 5);
+    expect(Number((screen.getByPlaceholderText("-70.69") as HTMLInputElement).value)).toBeCloseTo(-71.537451, 5);
+  });
 });
