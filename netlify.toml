@@ -1,3 +1,10 @@
+[build.environment]
+  # VITE_API_URL contiene un origen HTTP(S) público de Django, no una clave.
+  # Netlify encuentra esa misma URL en el código de frontend y bloquea el
+  # deploy por un falso positivo. Omitir únicamente este valor del escaneo;
+  # mantener la protección de todos los demás secretos habilitada.
+  SECRETS_SCAN_OMIT_KEYS = "VITE_API_URL"
+
 [[redirects]]
   from = "/api/*"
   to = "https://microplasticos.duckdns.org/api/:splat"
