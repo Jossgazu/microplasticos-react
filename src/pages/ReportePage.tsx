@@ -3,7 +3,7 @@ import { Dispersion, Histograma } from "../components/ReportCharts";
 import ImagenProtegida from "../components/ImagenProtegida";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, listarDatasetsAnalisis,
-  obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type DatasetAnalisisDetalle,
+  obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
@@ -29,6 +29,88 @@ function idCasillaValido(id?: number | null): id is number {
 
 function etiquetaCasilla(id: number, etiqueta?: string | null) {
   return etiqueta?.trim() || `Casilla #${id}`;
+}
+
+function contar(cantidad: number, singular: string, plural: string): string {
+  return `${cantidad} ${cantidad === 1 ? singular : plural}`;
+}
+
+/** Misma regla del servidor: área de máscara si existe; en su defecto, bbox. */
+function areaPoligono(puntos: number[][]): number {
+  return Math.abs(puntos.reduce((total, punto, i) => {
+    const siguiente = puntos[(i + 1) % puntos.length];
+    return total + punto[0] * siguiente[1] - siguiente[0] * punto[1];
+  }, 0)) / 2;
+}
+
+function recortarPoligono(puntos: number[][], caja: number[]): number[][] {
+  let recortado = puntos;
+  for (const [eje, limite, esMinimo] of [
+    [0, caja[0], 1], [0, caja[2], 0], [1, caja[1], 1], [1, caja[3], 0],
+  ]) {
+    const entrada = recortado;
+    recortado = [];
+    if (!entrada.length) break;
+    let anterior = entrada[entrada.length - 1];
+    for (const actual of entrada) {
+      const previoDentro = esMinimo ? anterior[eje] >= limite : anterior[eje] <= limite;
+      const actualDentro = esMinimo ? actual[eje] >= limite : actual[eje] <= limite;
+      if (previoDentro !== actualDentro) {
+        const proporcion = (limite - anterior[eje]) / (actual[eje] - anterior[eje]);
+        recortado.push([
+          anterior[0] + proporcion * (actual[0] - anterior[0]),
+          anterior[1] + proporcion * (actual[1] - anterior[1]),
+        ]);
+      }
+      if (actualDentro) recortado.push(actual);
+      anterior = actual;
+    }
+  }
+  return recortado;
+}
+
+function proporcionDentro(particula: Particula, casilla: Casilla): number | null {
+  if (!bboxValida(particula.bbox_xyxy) || !bboxValida(casilla.bbox_xyxy)) return null;
+  const caja = casilla.bbox_xyxy;
+  const bbox = particula.bbox_xyxy;
+  const mascara = particula.segmentacion_xy;
+  const vertices = mascara && mascara.length >= 3 && mascara.every((p) =>
+    p.length === 2 && p.every(Number.isFinite)) ? mascara : null;
+  const areaMascara = vertices ? areaPoligono(vertices) : 0;
+  if (vertices && areaMascara > 0) {
+    return areaPoligono(recortarPoligono(vertices, caja)) / areaMascara;
+  }
+  const interseccion = Math.max(0, Math.min(bbox[2], caja[2]) - Math.max(bbox[0], caja[0]))
+    * Math.max(0, Math.min(bbox[3], caja[3]) - Math.max(bbox[1], caja[1]));
+  return interseccion / ((bbox[2] - bbox[0]) * (bbox[3] - bbox[1]));
+}
+
+/** undefined = análisis sin evaluación de casillas; null = detección excluida. */
+function casillaContabilizada(particula: Particula, analisis: Analisis): number | null | undefined {
+  const casillas = (analisis.casillas || []).filter((c) => idCasillaValido(c.id_casilla) && bboxValida(c.bbox_xyxy));
+  if (!casillas.length) return analisis.estado_casillas === "SIN_DETECCIONES" ? null : undefined;
+
+  if (particula.id_casilla !== undefined) {
+    // Respetar una exclusión explícita del backend. En asociaciones antiguas
+    // comprobar además la superficie: un ID persistido no basta por sí solo.
+    const asignada = casillas.find((c) => c.id_casilla === particula.id_casilla);
+    if (!asignada) return null;
+    const proporcion = proporcionDentro(particula, asignada);
+    if (proporcion === null) return undefined;
+    return proporcion < 0.5 - 1e-9 ? null : asignada.id_casilla;
+  }
+
+  // DTO histórico sin id_casilla: reconstruir la asociación solo cuando la
+  // imagen sí tiene casillas y geometría suficiente para aplicar el umbral.
+  if (!bboxValida(particula.bbox_xyxy)) return undefined;
+  const elegibles = casillas.map((casilla) => ({ casilla, proporcion: proporcionDentro(particula, casilla) ?? 0 }))
+    .filter(({ proporcion }) => proporcion >= 0.5 - 1e-9)
+    .sort((a, b) => b.proporcion - a.proporcion ||
+      (a.casilla.bbox_xyxy![2] - a.casilla.bbox_xyxy![0]) * (a.casilla.bbox_xyxy![3] - a.casilla.bbox_xyxy![1]) -
+      (b.casilla.bbox_xyxy![2] - b.casilla.bbox_xyxy![0]) * (b.casilla.bbox_xyxy![3] - b.casilla.bbox_xyxy![1]) ||
+      (numeroValido(b.casilla.confianza) ?? 0) - (numeroValido(a.casilla.confianza) ?? 0) ||
+      a.casilla.id_casilla - b.casilla.id_casilla);
+  return elegibles[0]?.casilla.id_casilla ?? null;
 }
 
 /** WGS84 en grados: el signo decide el hemisferio, sin confundirlo con UTM. */
@@ -165,6 +247,7 @@ export default function ReportePage({
   const [mostrarCasillas, setMostrarCasillas] = useState(true);
   const [mostrarParticulas, setMostrarParticulas] = useState(true);
   const [soloRevision, setSoloRevision] = useState(false);
+  const [mostrarExcluidas, setMostrarExcluidas] = useState(false);
   const cacheImagenes = useMemo(() => new CacheImagenesPrivadas(), []);
 
   // El Blob se mantiene solo mientras se consulta este reporte. Al salir
@@ -188,6 +271,7 @@ export default function ReportePage({
     setMostrarCasillas(true);
     setMostrarParticulas(true);
     setSoloRevision(false);
+    setMostrarExcluidas(false);
     setErroresImagen({});
     setModoImagen("anotada");
 
@@ -202,6 +286,9 @@ export default function ReportePage({
           setDetails(response.details);
           setDataset(response.dataset);
           setLoadedDatasetId(response.datasetId);
+          const primera = response.details[0];
+          setModoImagen(primera && (primera.casillas?.length || primera.estado_casillas === "SIN_DETECCIONES")
+            ? "original" : "anotada");
         }
       })
       .catch((reason) => {
@@ -212,6 +299,16 @@ export default function ReportePage({
   }, [analysisIds, datasetId, admin]);
 
   const particles = useMemo(() => filasDeParticulas(details), [details]);
+  const asignaciones = useMemo(() => new Map(details.flatMap((analisis) =>
+    analisis.particulas.map((particula) => [
+      `${analisis.id_analisis}-${particula.id_particula}`, casillaContabilizada(particula, analisis),
+    ] as const))), [details]);
+  const asociacionDe = (particula: { id_analisis: number; id_particula: number }) =>
+    asignaciones.get(`${particula.id_analisis}-${particula.id_particula}`);
+  const contadasLote = particles.filter((particula) => idCasillaValido(asociacionDe(particula))).length;
+  const sinContarLote = particles.filter((particula) => asociacionDe(particula) === null).length;
+  const sinEvaluarLote = particles.length - contadasLote - sinContarLote;
+  const hayEvaluacionCasillas = details.some((analisis) => Boolean(analisis.casillas?.length) || analisis.estado_casillas === "SIN_DETECCIONES");
   const confidence = useMemo(() => confianzaDetecciones(particles), [particles]);
   const areas = useMemo(() => areasDetecciones(particles), [particles]);
   const confidenceBars = useMemo(() => histogramaConfianza(particles), [particles]);
@@ -253,12 +350,13 @@ export default function ReportePage({
   const tiposImagen = useMemo(() => [...new Set(currentParticles.map((p) => p.clase_n4))]
     .sort(), [currentParticles]);
   const casillasImagen = useMemo(() => (Array.isArray(selected?.casillas) ? selected.casillas : [])
-    .filter((casilla) => idCasillaValido(casilla.id_casilla)), [selected]);
+    .filter((casilla) => idCasillaValido(casilla.id_casilla) && bboxValida(casilla.bbox_xyxy)), [selected]);
   const idsCasillasImagen = useMemo(() => new Set(casillasImagen.map((casilla) => casilla.id_casilla)), [casillasImagen]);
-  const particulasContadasEnCasillas = currentParticles.filter((particula) =>
-    idCasillaValido(particula.id_casilla) && idsCasillasImagen.has(particula.id_casilla)).length;
-  const haySinCasilla = currentParticles.some((particula) =>
-    !idCasillaValido(particula.id_casilla) || !idsCasillasImagen.has(particula.id_casilla));
+  const hayEvaluacionImagen = casillasImagen.length > 0 || selected?.estado_casillas === "SIN_DETECCIONES";
+  const particulasContadasEnCasillas = currentParticles.filter((particula) => idCasillaValido(asociacionDe(particula))).length;
+  const particulasExcluidas = currentParticles.filter((particula) => asociacionDe(particula) === null).length;
+  const particulasSinEvaluar = currentParticles.length - particulasContadasEnCasillas - particulasExcluidas;
+  const haySinCasilla = particulasExcluidas > 0;
   const colores = useMemo(() => {
     const counts = new Map<string, number>();
     particles.forEach((particle) => {
@@ -267,12 +365,13 @@ export default function ReportePage({
     return Array.from(counts, ([clase, cantidad]) => ({ clase, cantidad })).sort((a, b) => b.cantidad - a.cantidad);
   }, [particles]);
   const filtradas = useMemo(() => currentParticles.filter((particle) =>
+    (!hayEvaluacionImagen || mostrarExcluidas || idCasillaValido(asignaciones.get(`${particle.id_analisis}-${particle.id_particula}`))) &&
     (tipo === "TODAS" || particle.clase_n4 === tipo) &&
     (casillaFiltro === "TODAS" || (casillaFiltro === SIN_CASILLA
-      ? !idCasillaValido(particle.id_casilla) || !idsCasillasImagen.has(particle.id_casilla)
-      : particle.id_casilla === Number(casillaFiltro))) &&
+      ? asignaciones.get(`${particle.id_analisis}-${particle.id_particula}`) === null
+      : asignaciones.get(`${particle.id_analisis}-${particle.id_particula}`) === Number(casillaFiltro))) &&
     (!soloRevision || (numeroValido(particle.confianza_n4) ?? 1) < UMBRAL_REVISION)
-  ), [currentParticles, tipo, casillaFiltro, idsCasillasImagen, soloRevision]);
+  ), [currentParticles, tipo, casillaFiltro, soloRevision, hayEvaluacionImagen, mostrarExcluidas, asignaciones]);
   const totalPages = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE));
   const rows = filtradas.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
   const erroresSeleccion = selected ? erroresImagen[selected.id_analisis] : undefined;
@@ -331,9 +430,12 @@ export default function ReportePage({
     setTipo("TODAS");
     setCasillaFiltro("TODAS");
     setSoloRevision(false);
+    setMostrarExcluidas(false);
     setSelectedParticle(null);
     setTamanoImagen(null);
-    setModoImagen("anotada");
+    const siguiente = details[indice];
+    setModoImagen(siguiente && (siguiente.casillas?.length || siguiente.estado_casillas === "SIN_DETECCIONES")
+      ? "original" : "anotada");
   }
 
   function irADeteccion(id: number, indice: number) {
@@ -447,7 +549,9 @@ export default function ReportePage({
             <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
               <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={mostrarParticulas && selected.particulas.length > 0}
                 onChange={(event) => setMostrarParticulas(event.target.checked)} disabled={!selected.particulas.length} />
-              Mostrar partículas ({selected.particulas.length})
+              {hayEvaluacionImagen && !mostrarExcluidas
+                ? `Mostrar ${contar(particulasContadasEnCasillas, "partícula contabilizada", "partículas contabilizadas")}`
+                : `Mostrar detecciones (${selected.particulas.length})`}
             </label>
             <span className="text-[11px] text-[var(--ink-soft)]">Casillas en verde · partículas en ámbar. Capas sobre la imagen original o anotada.</span>
           </div>
@@ -485,7 +589,7 @@ export default function ReportePage({
                     if (!bboxValida(coordenadas)) return null;
                     const destacada = casillaFiltro === "TODAS" || casillaFiltro === String(casilla.id_casilla);
                     return <g key={casilla.id_casilla} opacity={destacada ? 1 : 0.25}>
-                      <title>{etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)} · {casilla.cantidad_particulas} partículas</title>
+                      <title>{etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)} · {contar(currentParticles.filter((p) => asociacionDe(p) === casilla.id_casilla).length, "partícula contabilizada", "partículas contabilizadas")}</title>
                       <rect x={coordenadas[0]} y={coordenadas[1]} width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
                         stroke="#4aefc3" strokeWidth={Math.max(2, tamanoImagen.ancho / 400)} strokeDasharray={`${Math.max(5, tamanoImagen.ancho / 100)} ${Math.max(3, tamanoImagen.ancho / 200)}`}
                         fill="#4aefc3" fillOpacity="0.07" />
@@ -504,12 +608,15 @@ export default function ReportePage({
                   {selected.particulas.map((particula) => {
                     const coordenadas = particula.bbox_xyxy;
                     if (!bboxValida(coordenadas) || particula.id_particula === selectedParticle) return null;
+                    const asociacion = asignaciones.get(`${selected.id_analisis}-${particula.id_particula}`);
+                    if (hayEvaluacionImagen && !mostrarExcluidas && !idCasillaValido(asociacion)) return null;
                     const destacada = casillaFiltro === "TODAS" || (casillaFiltro === SIN_CASILLA
-                      ? !idCasillaValido(particula.id_casilla) || !idsCasillasImagen.has(particula.id_casilla)
-                      : particula.id_casilla === Number(casillaFiltro));
+                      ? asociacion === null : asociacion === Number(casillaFiltro));
                     return <rect key={particula.id_particula} x={coordenadas[0]} y={coordenadas[1]}
                       width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
-                      stroke="#f0bf5d" strokeWidth={Math.max(1.5, tamanoImagen.ancho / 700)}
+                      stroke={asociacion === null ? "#b7b9b9" : "#f0bf5d"}
+                      strokeDasharray={asociacion === null ? "6 4" : undefined}
+                      strokeWidth={Math.max(1.5, tamanoImagen.ancho / 700)}
                       strokeOpacity={destacada ? 0.95 : 0.2} fill="none" />;
                   })}
                 </svg>
@@ -535,6 +642,9 @@ export default function ReportePage({
                 <span>{vistaAnotada ? "Salida anotada del modelo" : "Imagen original"} · Análisis #{selected.id_analisis}</span>
                 <span>{tamanoImagen ? `${tamanoImagen.ancho} × ${tamanoImagen.alto} px` : "Dimensiones no disponibles"}</span>
               </figcaption>
+              {hayEvaluacionImagen && vistaAnotada && <p className="border-t border-white/15 px-4 py-2 text-[11px] leading-relaxed text-white/75">
+                La salida anotada original conserva todas las detecciones del modelo, incluidas las excluidas. En «Original» las capas respetan el conteo por casilla.
+              </p>}
             </figure>
             <aside aria-label="Ficha de la imagen analizada" className="min-w-0 border-t border-[var(--line-strong)] bg-[var(--paper-soft)] p-5 lg:border-l lg:border-t-0">
               <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Ficha de imagen</p>
@@ -546,10 +656,13 @@ export default function ReportePage({
                   ["Modelo casillas", selected.modelo_casillas_version || "No registrado"],
                   ["Estado casillas", selected.estado_casillas?.replaceAll("_", " ").toLowerCase() || "No registrado"],
                   ["Casillas", String(casillasImagen.length)],
-                  ...(casillasImagen.length ? [["Contadas en casillas", String(particulasContadasEnCasillas)]] : []),
+                  ...(hayEvaluacionImagen ? [
+                    ["Contabilizadas", String(particulasContadasEnCasillas)],
+                    ["Excluidas", String(particulasExcluidas)],
+                  ] : []),
                   ["Canal LED", selected.canal_led || "No registrado"],
                   ["Analizado", formatDate(selected.fecha_analisis, true)],
-                  ["Partículas", String(selected.particulas.length)],
+                  ["Detecciones", String(selected.particulas.length)],
                   ["Procesamiento", numeroValido(selected.tiempo_procesamiento_s) === null
                     ? "No disponible" : `${selected.tiempo_procesamiento_s} s`],
                 ].map(([label, value]) => (
@@ -571,7 +684,9 @@ export default function ReportePage({
                       className={indice === selectedImage
                         ? "w-full border-l-[3px] border-[var(--petrol)] bg-[var(--paper)] px-3 py-3 text-left text-xs font-semibold text-[var(--ink)]"
                         : "w-full border-l-[3px] border-transparent px-3 py-3 text-left text-xs text-[var(--ink-soft)] hover:bg-[var(--paper)]"}>
-                      Imagen {indice + 1} · {detail.particulas.length} detecciones
+                      Imagen {indice + 1} · {detail.casillas?.length || detail.estado_casillas === "SIN_DETECCIONES"
+                        ? `${contar(detail.particulas.filter((p) => idCasillaValido(casillaContabilizada(p, detail))).length, "contabilizada", "contabilizadas")} · ${contar(detail.particulas.length, "detección", "detecciones")}`
+                        : contar(detail.particulas.length, "detección", "detecciones")}
                       {detail.nombre_archivo_original && <span className="mt-1 block truncate font-normal opacity-75">{detail.nombre_archivo_original}</span>}
                     </button>
                   )}
@@ -584,9 +699,12 @@ export default function ReportePage({
               {marcada && <div className="mt-5 space-y-3 border-t border-[var(--line-strong)] pt-4 text-sm">
                 <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Partícula seleccionada</p>
                 <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxSeleccionadaValida ? " · Sin coordenadas guardadas" : ""}</p>
-                <p className="text-xs text-[var(--ink-soft)]">Casilla: {idCasillaValido(marcada.id_casilla) && idsCasillasImagen.has(marcada.id_casilla)
-                  ? etiquetaCasilla(marcada.id_casilla, casillasImagen.find((casilla) => casilla.id_casilla === marcada.id_casilla)?.etiqueta)
-                  : "No contabilizada en ninguna casilla"}</p>
+                <p className="text-xs text-[var(--ink-soft)]">Casilla: {(() => {
+                  const id = asignaciones.get(`${selected.id_analisis}-${marcada.id_particula}`);
+                  return idCasillaValido(id) && idsCasillasImagen.has(id)
+                    ? `${etiquetaCasilla(id, casillasImagen.find((casilla) => casilla.id_casilla === id)?.etiqueta)}${marcada.id_casilla === undefined ? " (asignación calculada)" : ""}`
+                    : id === null ? "Excluida del conteo (regla del 50 %)" : "Sin evaluación de casillas";
+                })()}</p>
                 <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
                 {poligonoValido ? <details className="border-t border-[var(--line)] py-3">
                   <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
@@ -606,8 +724,16 @@ export default function ReportePage({
           <div>
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.13em] text-[var(--ink-soft)]">Resultados de la consulta</p>
             <p aria-live="polite" className="mt-1 text-sm">
-              <span className="font-semibold tabular-nums">{filtradas.length}</span> de {currentParticles.length} detecciones de la imagen {selectedImage + 1}/{details.length}
+              <span className="font-semibold tabular-nums">{filtradas.length}</span> {hayEvaluacionImagen && mostrarExcluidas
+                ? `registros visibles (${contar(particulasContadasEnCasillas, "contabilizada", "contabilizadas")}) de la imagen ${selectedImage + 1}/${details.length}`
+                : `de ${hayEvaluacionImagen
+                  ? contar(particulasContadasEnCasillas, "partícula contabilizada", "partículas contabilizadas")
+                  : contar(currentParticles.length, "detección", "detecciones")} de la imagen ${selectedImage + 1}/${details.length}`}
             </p>
+            {hayEvaluacionImagen && <p className="mt-1 text-[11px] text-[var(--ink-soft)]">
+              {contar(currentParticles.length, "detección registrada", "detecciones registradas")} · {contar(particulasExcluidas, "excluida", "excluidas")} del conteo
+              {particulasSinEvaluar > 0 && ` · ${particulasSinEvaluar} sin geometría verificable`}
+            </p>}
           </div>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
             <label className="flex items-center gap-2 text-xs font-medium">
@@ -621,27 +747,32 @@ export default function ReportePage({
             <label className="flex items-center gap-2 text-xs font-medium">
               Casilla
               <select className="min-h-10 max-w-56 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--petrol)]"
-                value={casillaFiltro} onChange={(event) => { setCasillaFiltro(event.target.value); setSelectedParticle(null); setPage(0); }}>
-                <option value="TODAS">Todas</option>
+                value={casillaFiltro} onChange={(event) => { setCasillaFiltro(event.target.value); if (event.target.value === SIN_CASILLA) setMostrarExcluidas(true); setSelectedParticle(null); setPage(0); }}>
+                <option value="TODAS">{hayEvaluacionImagen ? "Todas las contabilizadas" : "Todas"}</option>
                 {casillasImagen.map((casilla) => <option key={casilla.id_casilla} value={String(casilla.id_casilla)}>
-                  {etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)} ({casilla.cantidad_particulas})
+                  {etiquetaCasilla(casilla.id_casilla, casilla.etiqueta)} ({currentParticles.filter((p) => asociacionDe(p) === casilla.id_casilla).length})
                 </option>)}
-                {haySinCasilla && <option value={SIN_CASILLA}>Sin casilla asignada</option>}
+                {haySinCasilla && <option value={SIN_CASILLA}>Excluidas (sin casilla)</option>}
               </select>
             </label>
+            {hayEvaluacionImagen && particulasExcluidas + particulasSinEvaluar > 0 && <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={mostrarExcluidas}
+                onChange={(event) => { setMostrarExcluidas(event.target.checked); if (!event.target.checked && casillaFiltro === SIN_CASILLA) setCasillaFiltro("TODAS"); setPage(0); }} />
+              Mostrar {contar(particulasExcluidas + particulasSinEvaluar, "detección excluida", "detecciones excluidas")} para revisión
+            </label>}
             <label className="flex min-h-10 cursor-pointer items-center gap-2 text-xs">
               <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={soloRevision} onChange={(event) => { setSoloRevision(event.target.checked); setPage(0); }} />
               Confianza &lt; 0,40
             </label>
             {(tipo !== "TODAS" || casillaFiltro !== "TODAS" || soloRevision) && <button type="button" className="min-h-10 text-xs text-[var(--petrol)] underline underline-offset-4"
-              onClick={() => { setTipo("TODAS"); setCasillaFiltro("TODAS"); setSoloRevision(false); setPage(0); }}>Limpiar filtros</button>}
+              onClick={() => { setTipo("TODAS"); setCasillaFiltro("TODAS"); setSoloRevision(false); setMostrarExcluidas(false); setPage(0); }}>Limpiar filtros</button>}
           </div>
         </div>
-        {casillasImagen.length > 0 && <p role="note" className="border-x border-[var(--line)] px-4 py-3 text-xs leading-relaxed text-[var(--ink-soft)]">
-          <strong className="font-semibold text-[var(--ink)]">{particulasContadasEnCasillas} partículas contabilizadas en casillas</strong>
-          {currentParticles.length > particulasContadasEnCasillas && <> · {currentParticles.length - particulasContadasEnCasillas} sin casilla asignada</>}.
+        {hayEvaluacionImagen && <p role="note" className="border-x border-[var(--line)] px-4 py-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+          <strong className="font-semibold text-[var(--ink)]">{contar(particulasContadasEnCasillas, "partícula contabilizada", "partículas contabilizadas")} en casillas</strong>
+          {particulasExcluidas > 0 && <> · {contar(particulasExcluidas, "detección", "detecciones")} sin casilla asignada</>}{particulasSinEvaluar > 0 && <> · {particulasSinEvaluar} sin datos geométricos suficientes</>}.
           Regla del 50 %: solo se cuenta una partícula si al menos la mitad de su cuerpo está dentro de una casilla.
-          Se usa la máscara de segmentación cuando existe o, si no, la caja delimitadora. Las demás detecciones permanecen visibles para revisión, pero no se suman al conteo por casilla.
+          Se usa la máscara de segmentación cuando existe o, si no, la caja delimitadora. Las demás detecciones pueden mostrarse para revisión, pero no se suman al conteo por casilla.
         </p>}
         <p className="border-x border-[var(--line)] px-4 py-2 text-[11px] text-[var(--ink-soft)] sm:hidden">
           Desliza horizontalmente para consultar todas las columnas.
@@ -658,7 +789,9 @@ export default function ReportePage({
               {!rows.length && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-[var(--ink-soft)]">Sin detecciones para estos filtros.</td></tr>}
               {rows.map((particle) => <tr key={particle.id_analisis + "-" + particle.id_particula}
                 className="border-b border-[var(--line)]/60 last:border-0 even:bg-[var(--paper-soft)]/50 hover:bg-[var(--paper-soft)]">
-                <td className="px-4 py-4"><button type="button" className="min-h-8 border-b border-[var(--petrol)] font-mono-sci text-xs font-semibold text-[var(--petrol)] hover:border-[var(--ink)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button></td>
+                <td className="px-4 py-4"><button type="button" className="min-h-8 border-b border-[var(--petrol)] font-mono-sci text-xs font-semibold text-[var(--petrol)] hover:border-[var(--ink)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button>
+                  {hayEvaluacionImagen && !idCasillaValido(asociacionDe(particle)) && <span className="block text-[10px] text-[var(--ink-soft)]">{asociacionDe(particle) === null ? "Excluida del conteo" : "Sin evaluación"}</span>}
+                </td>
                 <td className="max-w-44 truncate px-4 py-4 font-mono-sci text-[11px] text-[var(--ink-soft)]" title={particle.imagen}>{particle.imagen}</td>
                 <td className="px-4 py-4 text-sm font-medium">{titleCase(particle.clase_n4)}</td>
                 <td className="px-4 py-4 font-mono-sci text-xs tabular-nums">{numeroValido(particle.area_um2) === null ? "—" : numero.format(Number(particle.area_um2))}</td>
@@ -672,7 +805,7 @@ export default function ReportePage({
           </table>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--line)] bg-[var(--paper-soft)] px-5 py-3">
-          <span className="font-mono-sci text-[11px] tabular-nums">{filtradas.length} detecciones · Página {page + 1} de {totalPages}</span>
+          <span className="font-mono-sci text-[11px] tabular-nums">{filtradas.length} registros mostrados · Página {page + 1} de {totalPages}</span>
           <div className="flex gap-2">
             <button type="button" disabled={page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-35">Anterior</button>
             <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage((n) => Math.min(totalPages - 1, n + 1))} className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-35">Siguiente</button>
@@ -688,7 +821,11 @@ export default function ReportePage({
         <SeccionCabecera numeroSeccion="03 / SÍNTESIS" titulo="Indicadores del lote"
           descripcion="Estadísticos descriptivos calculados únicamente sobre las detecciones de los análisis cargados." />
         <div className="grid gap-x-6 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
-          <Kpi valor={numero.format(particles.length)} etiqueta="Detecciones registradas" nota={`En ${details.length} imagen(es) analizadas.`} />
+          <Kpi valor={numero.format(hayEvaluacionCasillas ? contadasLote : particles.length)}
+            etiqueta={hayEvaluacionCasillas ? "Partículas contabilizadas" : "Detecciones registradas"}
+            nota={hayEvaluacionCasillas
+              ? `${contar(particles.length, "detección registrada", "detecciones registradas")} en ${details.length} imagen(es). ${contar(sinContarLote, "excluida", "excluidas")}${sinEvaluarLote ? `; ${sinEvaluarLote} sin evaluación de casillas.` : "."}`
+              : `En ${details.length} imagen(es) analizadas. Sin evaluación de casillas disponible.`} />
           <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" nota={`Calculada sobre ${confidence.length} puntuaciones válidas.`} />
           <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" nota={`${areas.length} áreas positivas registradas.`} />
           <Kpi valor={String(revision)} etiqueta="Bajo umbral de revisión" nota={`Confianza inferior a 0,40 entre ${confidence.length} puntuaciones válidas.`} />
