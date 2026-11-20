@@ -18,6 +18,19 @@ const nuevaMuestraRoute = createPage("/nueva-muestra");
 const cargarImagenesRoute = createPage("/cargar-imagenes");
 const progresoRoute = createPage("/progreso");
 const historialRoute = createPage("/historial");
+
+// Algunas URLs copiadas desde mensajes terminan con una coma accidental,
+// p. ej. /reporte?dataset=818,. Se acepta solo esa puntuación final, sin
+// permitir valores ambiguos ni listas de IDs en el parámetro dataset.
+export function normalizarDatasetSearch(valor: unknown): string | undefined {
+  const texto = typeof valor === "number" && Number.isSafeInteger(valor)
+    ? String(valor)
+    : typeof valor === "string" ? valor.replace(/,$/, "") : "";
+  if (!/^\d+$/.test(texto)) return undefined;
+  const id = Number(texto);
+  return Number.isSafeInteger(id) && id > 0 ? String(id) : undefined;
+}
+
 const reporteRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/reporte",
@@ -29,12 +42,7 @@ const reporteRoute = createRoute({
         ? String(search.ids)
         : undefined,
     // Forma canónica: la ruta del dataset, no la lista completa de análisis.
-    dataset: typeof search.dataset === "number" && Number.isSafeInteger(search.dataset) && search.dataset > 0
-      ? String(search.dataset)
-      : typeof search.dataset === "string" && /^\d+$/.test(search.dataset) &&
-          Number.isSafeInteger(Number(search.dataset)) && Number(search.dataset) > 0
-        ? search.dataset
-        : undefined,
+    dataset: normalizarDatasetSearch(search.dataset),
   }),
   component: () => null,
 });

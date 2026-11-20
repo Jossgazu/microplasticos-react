@@ -4,6 +4,13 @@
   status = 200
   force = true
 
+# Los chunks Vite eliminados en nuevos despliegues deben responder 404,
+# no recibir index.html con HTTP 200 a través del fallback SPA.
+[[redirects]]
+  from = "/assets/*"
+  to = "/404.html"
+  status = 404
+
 [[redirects]]
   from = "/*"
   to = "/index.html"

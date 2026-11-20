@@ -63,6 +63,7 @@ beforeEach(() => {
   exportar.mockResolvedValue(undefined);
   exportarPdf.mockResolvedValue(undefined);
   descargarImagen.mockResolvedValue(new Blob(["imagen QA"], { type: "image/png" }));
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
@@ -237,25 +238,25 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
     const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
-    const btnSegunda = screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" });
+    const btnSegunda = screen.getByRole("button", { name: "Imagen 2 · 1 detección" });
 
     expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#28" })).toBeNull();
-    expect(screen.getByText(/de 1 detecciones de la imagen 1\/2/)).toBeTruthy();
+    expect(screen.getByText(/de 1 detección de la imagen 1\/2/)).toBeTruthy();
 
     fireEvent.click(btnSegunda);
     expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#5" })).toBeNull();
-    expect(screen.getByText(/de 1 detecciones de la imagen 2\/2/)).toBeTruthy();
+    expect(screen.getByText(/de 1 detección de la imagen 2\/2/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "#28" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Forma"), { target: { value: "FRAGMENTO" } });
     expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Imagen 1 · 1 detecciones" }));
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 1 · 1 detección" }));
     expect((screen.getByLabelText("Forma") as HTMLSelectElement).value).toBe("TODAS");
     expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#28" })).toBeNull();
     // Resumenes y gráficos siguen representando el lote, no solo la selección.
-    expect(screen.getByText("En 2 imagen(es) analizadas.")).toBeTruthy();
+    expect(screen.getByText(/En 2 imagen\(es\) analizadas/)).toBeTruthy();
   });
 
   it("superpone casillas y partículas en capas independientes y muestra la trazabilidad auxiliar", async () => {
@@ -276,11 +277,13 @@ describe("reporte de análisis y exportación CP-08", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
     expect(screen.getByTestId("capa-casillas").querySelectorAll("rect")).toHaveLength(2);
+    expect(screen.getByTestId("capa-particulas").querySelectorAll("rect")).toHaveLength(1);
+    fireEvent.click(screen.getByLabelText("Mostrar 1 detección excluida para revisión"));
     expect(screen.getByTestId("capa-particulas").querySelectorAll("rect")).toHaveLength(2);
     fireEvent.click(screen.getByLabelText("Mostrar casillas (2)"));
     expect(screen.queryByTestId("capa-casillas")).toBeNull();
     expect(screen.getByTestId("capa-particulas")).toBeTruthy();
-    fireEvent.click(screen.getByLabelText("Mostrar partículas (2)"));
+    fireEvent.click(screen.getByLabelText("Mostrar detecciones (2)"));
     expect(screen.queryByTestId("capa-particulas")).toBeNull();
     fireEvent.click(screen.getByLabelText("Mostrar casillas (2)"));
     expect(screen.getByTestId("capa-casillas")).toBeTruthy();
@@ -289,12 +292,12 @@ describe("reporte de análisis y exportación CP-08", () => {
 
   it("filtra la tabla por casilla solo de la micrografía actual y reinicia la selección al cambiarla", async () => {
     obtener.mockImplementation(async (id: number) => id === 111 ? {
-      ...analysis(111, [{ ...baseParticle, id_particula: 28, id_casilla: 3 }]),
+      ...analysis(111, [{ ...baseParticle, id_particula: 28, id_casilla: 3, bbox_xyxy: [40, 40, 70, 70] }]),
       casillas: [{ id_casilla: 3, etiqueta: "B-03", bbox_xyxy: [30, 30, 90, 95], confianza: 0.9, cantidad_particulas: 1 }],
     } : {
       ...analysis(110, [
         { ...baseParticle, id_casilla: 1 },
-        { ...baseParticle, id_particula: 6, id_casilla: 2 },
+        { ...baseParticle, id_particula: 6, id_casilla: 2, bbox_xyxy: [55, 20, 75, 40] },
         { ...baseParticle, id_particula: 7, id_casilla: null },
       ]),
       casillas: [
@@ -305,7 +308,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
     expect(screen.getByRole("note").textContent).toContain("2 partículas contabilizadas en casillas");
-    expect(screen.getByRole("note").textContent).toContain("1 sin casilla asignada");
+    expect(screen.getByRole("note").textContent).toContain("1 detección sin casilla asignada");
     expect(screen.getByRole("note").textContent).toContain("Regla del 50 %");
     const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
     const filtro = screen.getByLabelText("Casilla") as HTMLSelectElement;
@@ -316,12 +319,99 @@ describe("reporte de análisis y exportación CP-08", () => {
     fireEvent.change(filtro, { target: { value: "SIN_CASILLA" } });
     expect(within(tabla).getByRole("button", { name: "#7" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }));
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 contabilizada · 1 detección" }));
     expect(filtro.value).toBe("TODAS");
     expect(filtro.querySelector('option[value="1"]')).toBeNull();
     expect(filtro.querySelector('option[value="3"]')?.textContent).toContain("B-03");
     expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#7" })).toBeNull();
+  });
+
+  it("dataset 818 cuenta 1 de 2 detecciones y permite revisar la partícula fuera de casilla", async () => {
+    obtenerDataset.mockResolvedValue({
+      id_dataset: 818, id_muestra: 18,
+      analisis: [{ id_analisis: 110, estado: "COMPLETADO" }],
+    });
+    obtener.mockResolvedValue({
+      ...analysis(110, [
+        { ...baseParticle, id_casilla: 7, bbox_xyxy: [10, 10, 30, 30] },
+        { ...baseParticle, id_particula: 6, id_casilla: null, bbox_xyxy: [70, 10, 90, 30] },
+      ]),
+      id_dataset: 818,
+      estado_casillas: "COMPLETADO", modelo_casillas_version: "casillas-qa",
+      casillas: [{ id_casilla: 7, etiqueta: "Casilla 1", bbox_xyxy: [0, 0, 50, 50], confianza: 0.9, cantidad_particulas: 1 }],
+    });
+    render(<ReportePage datasetId={818} />);
+    await screen.findByText("QA-18");
+
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    expect(screen.getByRole("note").textContent).toContain("1 partícula contabilizada en casillas");
+    expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toMatch(/1.*2 detecciones registradas/);
+    expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
+    expect(screen.getByText(/de 1 partícula contabilizada de la imagen 1\/1/)).toBeTruthy();
+    expect(screen.getByText(/2 detecciones registradas · 1 excluida del conteo/)).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Mostrar 1 detección excluida para revisión"));
+    expect(within(tabla).getByRole("button", { name: "#6" })).toBeTruthy();
+    expect(within(tabla).getByText("Excluida del conteo")).toBeTruthy();
+    fireEvent.click(within(tabla).getByRole("button", { name: "#6" }));
+    expect(screen.getByText(/Casilla: Excluida del conteo/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Mostrar 1 detección excluida para revisión"));
+    expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
+  });
+
+  it("aplica el 50 % inclusivo al contorno segmentado y excluye la máscara con solo 45 % dentro", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, [
+        {
+          ...baseParticle, id_casilla: 1, bbox_xyxy: [40, 10, 60, 30],
+          segmentacion_xy: [[40, 10], [60, 10], [60, 30], [40, 30]],
+        },
+        {
+          ...baseParticle, id_particula: 6, id_casilla: 1, bbox_xyxy: [40, 10, 60, 30],
+          segmentacion_xy: [[41, 10], [61, 10], [61, 30], [41, 30]],
+        },
+        { ...baseParticle, id_particula: 7, id_casilla: null, bbox_xyxy: [10, 10, 20, 20] },
+      ]),
+      estado_casillas: "COMPLETADO",
+      casillas: [{ id_casilla: 1, etiqueta: "Casilla 1", bbox_xyxy: [0, 0, 50, 50], confianza: 0.9, cantidad_particulas: 2 }],
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    expect(screen.getByRole("note").textContent).toContain("1 partícula contabilizada");
+    expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
+    expect(within(tabla).queryByRole("button", { name: "#7" })).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mostrar 2 detecciones excluidas para revisión"));
+    expect(within(tabla).getByRole("button", { name: "#6" })).toBeTruthy();
+    expect(within(tabla).getByRole("button", { name: "#7" })).toBeTruthy();
+  });
+
+  it("recupera el conteo por geometría si falta id_casilla y señala análisis previos sin casillas", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, [
+        { ...baseParticle, bbox_xyxy: [40, 10, 60, 30] },
+        { ...baseParticle, id_particula: 6, bbox_xyxy: [41, 10, 61, 30] },
+      ]),
+      estado_casillas: "COMPLETADO",
+      casillas: [{ id_casilla: 3, etiqueta: "C-03", bbox_xyxy: [0, 0, 50, 50], confianza: 0.9, cantidad_particulas: 0 }],
+    });
+    const vista = render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
+    fireEvent.click(within(tabla).getByRole("button", { name: "#5" }));
+    expect(screen.getByText(/C-03 \(asignación calculada\)/)).toBeTruthy();
+    vista.unmount();
+
+    obtener.mockResolvedValue(analysis(110, [baseParticle]));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("Detecciones registradas").parentElement?.textContent).toMatch(/1.*Sin evaluación de casillas disponible/);
+    expect(screen.queryByLabelText(/detecciones excluidas para revisión/)).toBeNull();
   });
 
   it("distingue ausencia de casillas y error auxiliar; nunca dibuja coordenadas inválidas", async () => {
@@ -344,7 +434,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
     fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
-    expect(screen.getByTestId("capa-casillas").querySelectorAll("rect")).toHaveLength(0);
+    expect(screen.queryByTestId("capa-casillas")).toBeNull();
   });
 
   it("precarga la siguiente micrografía con autenticación y limpia la caché al salir del reporte", async () => {
@@ -503,14 +593,14 @@ describe("reporte de análisis y exportación CP-08", () => {
     const scrollIntoView = vi.fn();
     Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: scrollIntoView });
     render(<ReportePage analysisIds={[110, 111]} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Imagen 2 · 1 detección" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }));
     expect(screen.getByText(/Imagen del análisis 111/)).toBeTruthy();
     fireEvent.click(screen.getAllByRole("button", { name: "#5" })[0]);
     expect(scrollIntoView).toHaveBeenCalled();
     expect(screen.getByText(/Selección: #5/)).toBeTruthy();
     fireEvent.click(screen.getByLabelText("Confianza < 0,40"));
-    expect(screen.getByText(/1 detecciones · Página/)).toBeTruthy();
+    expect(screen.getByText(/1 registros mostrados · Página/)).toBeTruthy();
   });
 
   it("conserva selección de galería, modos original/anotado y zoom con ficha técnica disponible", async () => {
@@ -518,9 +608,9 @@ describe("reporte de análisis y exportación CP-08", () => {
     await screen.findByText("QA-18");
     const ficha = screen.getByRole("complementary", { name: "Ficha de la imagen analizada" });
     expect(within(ficha).getByText("#110")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }));
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }));
     expect(within(ficha).getByText("#111")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Imagen 2 · 1 detecciones" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Detecciones" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Original" }));
     expect(screen.getByRole("button", { name: "Original" }).getAttribute("aria-pressed")).toBe("true");
