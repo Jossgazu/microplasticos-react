@@ -255,6 +255,8 @@ export default function ReportePage({
   const casillasImagen = useMemo(() => (Array.isArray(selected?.casillas) ? selected.casillas : [])
     .filter((casilla) => idCasillaValido(casilla.id_casilla)), [selected]);
   const idsCasillasImagen = useMemo(() => new Set(casillasImagen.map((casilla) => casilla.id_casilla)), [casillasImagen]);
+  const particulasContadasEnCasillas = currentParticles.filter((particula) =>
+    idCasillaValido(particula.id_casilla) && idsCasillasImagen.has(particula.id_casilla)).length;
   const haySinCasilla = currentParticles.some((particula) =>
     !idCasillaValido(particula.id_casilla) || !idsCasillasImagen.has(particula.id_casilla));
   const colores = useMemo(() => {
@@ -544,6 +546,7 @@ export default function ReportePage({
                   ["Modelo casillas", selected.modelo_casillas_version || "No registrado"],
                   ["Estado casillas", selected.estado_casillas?.replaceAll("_", " ").toLowerCase() || "No registrado"],
                   ["Casillas", String(casillasImagen.length)],
+                  ...(casillasImagen.length ? [["Contadas en casillas", String(particulasContadasEnCasillas)]] : []),
                   ["Canal LED", selected.canal_led || "No registrado"],
                   ["Analizado", formatDate(selected.fecha_analisis, true)],
                   ["Partículas", String(selected.particulas.length)],
@@ -583,7 +586,7 @@ export default function ReportePage({
                 <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxSeleccionadaValida ? " · Sin coordenadas guardadas" : ""}</p>
                 <p className="text-xs text-[var(--ink-soft)]">Casilla: {idCasillaValido(marcada.id_casilla) && idsCasillasImagen.has(marcada.id_casilla)
                   ? etiquetaCasilla(marcada.id_casilla, casillasImagen.find((casilla) => casilla.id_casilla === marcada.id_casilla)?.etiqueta)
-                  : "Sin casilla asociada"}</p>
+                  : "No contabilizada en ninguna casilla"}</p>
                 <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
                 {poligonoValido ? <details className="border-t border-[var(--line)] py-3">
                   <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
@@ -634,6 +637,12 @@ export default function ReportePage({
               onClick={() => { setTipo("TODAS"); setCasillaFiltro("TODAS"); setSoloRevision(false); setPage(0); }}>Limpiar filtros</button>}
           </div>
         </div>
+        {casillasImagen.length > 0 && <p role="note" className="border-x border-[var(--line)] px-4 py-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+          <strong className="font-semibold text-[var(--ink)]">{particulasContadasEnCasillas} partículas contabilizadas en casillas</strong>
+          {currentParticles.length > particulasContadasEnCasillas && <> · {currentParticles.length - particulasContadasEnCasillas} sin casilla asignada</>}.
+          Regla del 50 %: solo se cuenta una partícula si al menos la mitad de su cuerpo está dentro de una casilla.
+          Se usa la máscara de segmentación cuando existe o, si no, la caja delimitadora. Las demás detecciones permanecen visibles para revisión, pero no se suman al conteo por casilla.
+        </p>}
         <p className="border-x border-[var(--line)] px-4 py-2 text-[11px] text-[var(--ink-soft)] sm:hidden">
           Desliza horizontalmente para consultar todas las columnas.
         </p>

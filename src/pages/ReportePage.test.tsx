@@ -304,6 +304,9 @@ describe("reporte de análisis y exportación CP-08", () => {
     });
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
+    expect(screen.getByRole("note").textContent).toContain("2 partículas contabilizadas en casillas");
+    expect(screen.getByRole("note").textContent).toContain("1 sin casilla asignada");
+    expect(screen.getByRole("note").textContent).toContain("Regla del 50 %");
     const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
     const filtro = screen.getByLabelText("Casilla") as HTMLSelectElement;
     expect(filtro.querySelector('option[value="2"]')?.textContent).toContain("A-02");
