@@ -212,12 +212,18 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
       <PageHeader
         eyebrow={sample.id_muestra ? "Editar muestra" : "Nueva muestra"}
         title="Paso 1 de 2:"
-        accent="datos por lote"
+        accent="datos de la muestra"
         description={sample.id_muestra
-          ? "Puedes modificar los datos de esta muestra antes de continuar. Las imágenes seleccionadas se conservan."
-          : "Registra la procedencia de la muestra antes de cargar las imágenes microscópicas."}
+          ? "Edita los datos de origen de esta muestra. Después podrás revisar o cargar imágenes de un lote sin cambiar su identificador."
+          : "Primero registra de dónde procede la muestra. En el segundo paso crearás un lote de imágenes microscópicas asociado a ella."}
       />
       <Stepper current={1} />
+
+      <div className="mb-6 border-l-2 border-[var(--petrol)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">
+        <strong>¿Cuál es la diferencia?</strong> Una <strong>muestra</strong> identifica el material recolectado, su fecha y su punto de monitoreo.
+        Un <strong>lote</strong> agrupa hasta 20 micrografías de esa muestra para procesarlas juntas.
+        La misma muestra puede tener varios lotes de imágenes.
+      </div>
 
       <form onSubmit={handleContinue} noValidate className="border border-[var(--line-strong)] p-6 md:p-8">
         <div className="grid gap-6 sm:grid-cols-2">

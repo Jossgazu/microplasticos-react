@@ -74,7 +74,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
 
   const startAnalysis = () => {
     if (!sample.id_muestra) {
-      setError("Primero registra los datos por lote.");
+      setError("Primero registra y guarda los datos de la muestra.");
       return;
     }
     if (images.length === 0) {
@@ -88,12 +88,18 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
   return (
     <div>
       <PageHeader
-        eyebrow="Nueva muestra"
+        eyebrow="Análisis de muestra"
         title="Paso 2 de 2:"
-        accent="carga de datos por lote"
-        description={`Muestra ${sample.codigo} · ${sample.punto}. Carga las microfotografías obtenidas del filtro.`}
+        accent="crear lote y cargar imágenes"
+        description={`Muestra ${sample.codigo} · ${sample.punto}. Selecciona las micrografías que conformarán este lote de análisis.`}
       />
       <Stepper current={2} />
+
+      <div className="mb-6 border-l-2 border-[var(--petrol)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">
+        <strong>Muestra guardada:</strong> {sample.codigo}. Ahora estás preparando <strong>un lote de imágenes</strong>
+        {sample.id_dataset ? " asociado a la muestra existente" : " asociado a esa muestra"}.
+        Puedes procesar otros lotes de esta misma muestra después, sin volver a registrar su procedencia.
+      </div>
 
       <div
         role="button"
@@ -181,7 +187,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
       )}
 
       <div className="mt-8 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <button type="button" onClick={() => onNavigate("nueva")} className={btnGhost}>Volver a datos</button>
+        <button type="button" onClick={() => onNavigate("nueva")} className={btnGhost}>Volver a datos de muestra</button>
         {sample.id_dataset && onNewBatch && <button type="button" className={btnGhost} disabled={starting}
           onClick={onNewBatch}>Nuevo lote de esta muestra</button>}
         <button type="button" onClick={startAnalysis} disabled={starting} className={btnPrimary}>

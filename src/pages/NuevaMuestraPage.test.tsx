@@ -41,6 +41,12 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("formulario de muestra", () => {
+  it("distingue la muestra persistente de los lotes de imágenes", () => {
+    setup();
+    expect(screen.getByText("Datos de la muestra")).toBeTruthy();
+    expect(screen.getByText("Imágenes del lote")).toBeTruthy();
+    expect(screen.getByText(/La misma muestra puede tener varios lotes de imágenes/)).toBeTruthy();
+  });
   it("impide guardar datos obligatorios vacíos y coordenadas fuera de rango", () => {
     const view = setup();
     fireEvent.click(screen.getByRole("button", { name: "Continuar a carga" }));

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Dispersion, Histograma } from "../components/ReportCharts";
+import { Dispersion, Histograma, PastelColores } from "../components/ReportCharts";
 import ImagenProtegida from "../components/ImagenProtegida";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, listarDatasetsAnalisis,
@@ -33,6 +33,32 @@ function etiquetaCasilla(id: number, etiqueta?: string | null) {
 
 function contar(cantidad: number, singular: string, plural: string): string {
   return `${cantidad} ${cantidad === 1 ? singular : plural}`;
+}
+
+/** Contrato de CSV laboratorio: solamente códigos explícitos al inicio del nombre original. */
+function cuadranteFisico(nombre?: string | null): string | null {
+  const stem = (nombre || "").split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "").trim() ?? "";
+  const patron = /^(L[A-Z])\s*[-_ ]?\s*(C\s*\d+)(?=$|[\s._(-])/i.exec(stem);
+  return patron ? `${patron[1].toUpperCase()} · ${patron[2].replace(/\s+/g, "").toUpperCase()}` : null;
+}
+
+/** Medidas geométricas de la caja; no se infiere escala a partir de area_um2. */
+function medidasCaja(particula: Particula): { largoPx: number; anchoPx: number; largoUm: number | null; anchoUm: number | null; diametroUm: number | null } | null {
+  if (!bboxValida(particula.bbox_xyxy)) return null;
+  const [x1, y1, x2, y2] = particula.bbox_xyxy;
+  const largoPx = Math.max(x2 - x1, y2 - y1);
+  const anchoPx = Math.min(x2 - x1, y2 - y1);
+  const escala = numeroValido(particula.escala_um_por_pixel);
+  if (escala === null || escala <= 0) return { largoPx, anchoPx, largoUm: null, anchoUm: null, diametroUm: null };
+  const area = numeroValido(particula.area_um2);
+  const vertices = particula.segmentacion_xy;
+  const diametroUm = Array.isArray(vertices) && vertices.length >= 3 && vertices.every((p) =>
+    p.length === 2 && p.every(Number.isFinite)) && area !== null && area > 0
+    ? 2 * Math.sqrt(area / Math.PI) : null;
+  return {
+    largoPx, anchoPx, largoUm: largoPx * escala, anchoUm: anchoPx * escala,
+    diametroUm,
+  };
 }
 
 /** Misma regla del servidor: área de máscara si existe; en su defecto, bbox. */
@@ -233,7 +259,8 @@ export default function ReportePage({
   const [loadedDatasetId, setLoadedDatasetId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState<"csv" | "csv-casillas" | "pdf" | null>(null);
+  const [exporting, setExporting] = useState<"csv" | "csv-casillas" | "csv-cientifico" | "pdf" | null>(null);
+  const [csvPendiente, setCsvPendiente] = useState<"laboratorio" | "casillas" | "cientifico" | null>(null);
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
@@ -274,6 +301,7 @@ export default function ReportePage({
     setMostrarExcluidas(false);
     setErroresImagen({});
     setModoImagen("anotada");
+    setCsvPendiente(null);
 
     if (!analysisIds.length && !datasetId) {
       setError("No se seleccionó ningún análisis.");
@@ -309,11 +337,17 @@ export default function ReportePage({
   const sinContarLote = particles.filter((particula) => asociacionDe(particula) === null).length;
   const sinEvaluarLote = particles.length - contadasLote - sinContarLote;
   const hayEvaluacionCasillas = details.some((analisis) => Boolean(analisis.casillas?.length) || analisis.estado_casillas === "SIN_DETECCIONES");
-  const confidence = useMemo(() => confianzaDetecciones(particles), [particles]);
-  const areas = useMemo(() => areasDetecciones(particles), [particles]);
-  const confidenceBars = useMemo(() => histogramaConfianza(particles), [particles]);
-  const areaBars = useMemo(() => histogramaAreas(particles), [particles]);
-  const scatter = useMemo(() => dispersionDetecciones(particles), [particles]);
+  // Gráficos del LOTE: si existen evaluaciones, solamente partículas con casilla
+  // válida (>=50% de superficie). Los registros crudos siguen accesibles en visor.
+  const graficasParticles = useMemo(() => hayEvaluacionCasillas
+    ? particles.filter((particula) => idCasillaValido(asignaciones.get(`${particula.id_analisis}-${particula.id_particula}`)))
+    : particles, [particles, asignaciones, hayEvaluacionCasillas]);
+  const alcanceGraficos = hayEvaluacionCasillas ? "partículas contabilizadas en casillas (regla ≥50 %)" : "detecciones originales, sin evaluación de casillas";
+  const confidence = useMemo(() => confianzaDetecciones(graficasParticles), [graficasParticles]);
+  const areas = useMemo(() => areasDetecciones(graficasParticles), [graficasParticles]);
+  const confidenceBars = useMemo(() => histogramaConfianza(graficasParticles), [graficasParticles]);
+  const areaBars = useMemo(() => histogramaAreas(graficasParticles), [graficasParticles]);
+  const scatter = useMemo(() => dispersionDetecciones(graficasParticles), [graficasParticles]);
   const first = details[0];
   const selected = details[Math.min(selectedImage, details.length - 1)];
   useEffect(() => {
@@ -344,9 +378,9 @@ export default function ReportePage({
   const revision = confidence.filter((n) => n < UMBRAL_REVISION).length;
   const tipos = useMemo(() => {
     const counts = new Map<string, number>();
-    particles.forEach((particle) => counts.set(particle.clase_n4, (counts.get(particle.clase_n4) || 0) + 1));
+    graficasParticles.forEach((particle) => counts.set(particle.clase_n4, (counts.get(particle.clase_n4) || 0) + 1));
     return Array.from(counts, ([clase, cantidad]) => ({ clase, cantidad })).sort((a, b) => b.cantidad - a.cantidad);
-  }, [particles]);
+  }, [graficasParticles]);
   const tiposImagen = useMemo(() => [...new Set(currentParticles.map((p) => p.clase_n4))]
     .sort(), [currentParticles]);
   const casillasImagen = useMemo(() => (Array.isArray(selected?.casillas) ? selected.casillas : [])
@@ -359,11 +393,14 @@ export default function ReportePage({
   const haySinCasilla = particulasExcluidas > 0;
   const colores = useMemo(() => {
     const counts = new Map<string, number>();
-    particles.forEach((particle) => {
-      if (particle.clase_n3) counts.set(particle.clase_n3, (counts.get(particle.clase_n3) || 0) + 1);
+    graficasParticles.forEach((particle) => {
+      const categoria = particle.clase_n3?.trim() || "SIN_CLASIFICAR";
+      counts.set(categoria, (counts.get(categoria) || 0) + 1);
     });
-    return Array.from(counts, ([clase, cantidad]) => ({ clase, cantidad })).sort((a, b) => b.cantidad - a.cantidad);
-  }, [particles]);
+    return Array.from(counts, ([clase, cantidad]) => ({ clase, cantidad }))
+      .sort((a, b) => b.cantidad - a.cantidad || a.clase.localeCompare(b.clase));
+  }, [graficasParticles]);
+  const cuadranteImagen = cuadranteFisico(selected?.nombre_archivo_original);
   const filtradas = useMemo(() => currentParticles.filter((particle) =>
     (!hayEvaluacionImagen || mostrarExcluidas || idCasillaValido(asignaciones.get(`${particle.id_analisis}-${particle.id_particula}`))) &&
     (tipo === "TODAS" || particle.clase_n4 === tipo) &&
@@ -387,21 +424,22 @@ export default function ReportePage({
   const vistaAnotada = Boolean(urlImagen && urlImagen === selected?.ruta_imagen_segmentada);
   const sinAnotacion = selected?.estado === "COMPLETADO" && !sinDetecciones && !anotadaDisponible;
   const marcada = selected?.particulas.find((p) => p.id_particula === selectedParticle);
+  const dimensionesSeleccion = marcada ? medidasCaja(marcada) : null;
   const bbox = marcada?.bbox_xyxy;
   const bboxSeleccionadaValida = bboxValida(bbox);
   const poligono = marcada?.segmentacion_xy;
   const poligonoValido = Boolean(poligono && poligono.length >= 3 && poligono.every(
     (p) => p.length === 2 && p.every((v) => Number.isFinite(v)),
   ));
-  const tieneMascaras = particles.some((p) => p.fuente_color === "MASCARA" && p.segmentacion_xy?.length);
+  const tieneMascaras = graficasParticles.some((p) => p.fuente_color === "MASCARA" && p.segmentacion_xy?.length);
 
-  async function exportarCsv(formato: "laboratorio" | "casillas" = "laboratorio") {
+  async function exportarCsv(formato: "laboratorio" | "casillas" | "cientifico" = "laboratorio") {
     if (exporting) return;
-    setExporting(formato === "casillas" ? "csv-casillas" : "csv");
+    setExporting(formato === "casillas" ? "csv-casillas" : formato === "cientifico" ? "csv-cientifico" : "csv");
     setError("");
     try {
       await descargarResultadosCsv({ analisisIds: details.map((item) => item.id_analisis),
-        ...(formato === "casillas" ? { formato: "casillas" as const } : {}),
+        ...(formato === "laboratorio" ? {} : { formato }),
       });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el CSV.");
@@ -478,15 +516,20 @@ export default function ReportePage({
           </div>
           <div className="flex flex-wrap items-end gap-2 lg:justify-end" aria-label="Exportaciones del informe">
             <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting)} onClick={() => void exportarCsv()}
+              disabled={Boolean(exporting)} onClick={() => setCsvPendiente("laboratorio")}
               title="Formato de laboratorio de 9 columnas exactas: Línea, Cuadrado, Cantidad, Tipo, Color y dimensiones disponibles. El volumen requiere medición 3D.">
               {exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}
             </button>
             <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting) || !details.some((item) => Boolean(item.casillas?.length))}
-              onClick={() => void exportarCsv("casillas")}
+              onClick={() => setCsvPendiente("casillas")}
               title="Formato extendido: agrega la casilla detectada y la cantidad de partículas de esa casilla. La identificación es ordinal, no el código físico de cuadrícula.">
               {exporting === "csv-casillas" ? "Exportando casillas…" : "CSV con casillas"}
+            </button>
+            <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={Boolean(exporting)} onClick={() => setCsvPendiente("cientifico")}
+              title="Exportación científica con trazabilidad, casilla YOLO, cuadrante físico verificable, mediciones y metodología.">
+              {exporting === "csv-cientifico" ? "Exportando científico…" : "CSV científico"}
             </button>
             <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>
@@ -521,6 +564,30 @@ export default function ReportePage({
         </p>
       </header>
       {error && <p role="alert" className="my-5 border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">{error}</p>}
+      {csvPendiente && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 py-8">
+        <div role="dialog" aria-modal="true" aria-labelledby="confirmar-csv-titulo"
+          className="w-full max-w-lg border-t-4 border-[var(--petrol)] bg-[var(--paper)] p-6 shadow-xl sm:p-8">
+          <h2 id="confirmar-csv-titulo" className="font-display text-2xl">Confirmar exportación CSV</h2>
+          <p className="mt-4 text-sm leading-relaxed">
+            La descarga incluirá <strong>TODAS las {details.length} imágenes analizadas del lote</strong>,
+            aunque esté seleccionada únicamente la imagen {selectedImage + 1}.
+            Las imágenes sin partículas no producen filas de detecciones.
+          </p>
+          <p className="mt-3 text-sm leading-relaxed text-[var(--ink-soft)]">
+            {csvPendiente === "laboratorio"
+              ? "Formato laboratorio: exactamente 9 columnas. Una fila por detección original; el volumen queda vacío sin datos tridimensionales."
+              : csvPendiente === "casillas"
+                ? "Formato extendido por casillas: 9 columnas del laboratorio más casilla YOLO y cantidad contabilizada. La regla del 50 % determina la cantidad, conservando las detecciones originales para revisión."
+                : "Formato científico: trazabilidad de lote, análisis e imagen, casilla YOLO y cuadrante físico únicamente si el nombre lo identifica, medidas calibradas, color y metodología. El volumen estimado solo figura cuando existe una hipótesis geométrica documentada."}
+          </p>
+          <div className="mt-7 flex flex-wrap justify-end gap-3">
+            <button type="button" onClick={() => setCsvPendiente(null)}
+              className="min-h-11 border border-[var(--line-strong)] px-5 py-2 text-xs font-semibold">Cancelar</button>
+            <button type="button" onClick={() => { const formato = csvPendiente; setCsvPendiente(null); void exportarCsv(formato); }}
+              className="min-h-11 bg-[var(--petrol)] px-5 py-2 text-xs font-semibold text-white">Confirmar exportación</button>
+          </div>
+        </div>
+      </div>}
 
       <section id="visor-detecciones" className="mt-14 scroll-mt-6">
         <SeccionCabecera numeroSeccion="01 / INSPECCIÓN" titulo="Imagen analizada"
@@ -532,6 +599,16 @@ export default function ReportePage({
               <p className="mt-1 font-mono-sci text-xs">Imagen {selectedImage + 1}/{details.length} · {selected.nombre_archivo_original || `Análisis #${selected.id_analisis}`}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2" aria-label="Controles de imagen">
+              <div className="flex items-center gap-1 border-r border-white/30 pr-2" role="group" aria-label="Navegación entre imágenes">
+                <button type="button" onClick={() => elegirImagen(selectedImage - 1)} disabled={selectedImage === 0}
+                  className="min-h-10 border border-white/40 px-3 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-30">
+                  ← Imagen anterior
+                </button>
+                <button type="button" onClick={() => elegirImagen(selectedImage + 1)} disabled={selectedImage >= details.length - 1}
+                  className="min-h-10 border border-white/40 px-3 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-30">
+                  Imagen siguiente →
+                </button>
+              </div>
               <button type="button" disabled={!originalDisponible} onClick={() => { setModoImagen("original"); setTamanoImagen(null); }}
                 aria-pressed={Boolean(urlImagen && !vistaAnotada)} className={urlImagen && !vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Original</button>
               <button type="button" disabled={!anotadaDisponible} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
@@ -649,22 +726,16 @@ export default function ReportePage({
             <aside aria-label="Ficha de la imagen analizada" className="min-w-0 border-t border-[var(--line-strong)] bg-[var(--paper-soft)] p-5 lg:border-l lg:border-t-0">
               <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Ficha de imagen</p>
               <h3 className="mt-3 font-display text-2xl leading-none">#{selected.id_analisis}</h3>
-              <dl className="mt-5 space-y-3 border-y border-[var(--line-strong)] py-4 text-xs">
+              <p className="mt-2 break-all text-xs text-[var(--ink-soft)]">{selected.nombre_archivo_original || "Nombre original no registrado"}</p>
+              <dl aria-label="Conteos de la imagen seleccionada" className="mt-5 space-y-3 border-y border-[var(--line-strong)] py-4 text-xs">
                 {[
-                  ["Estado", selected.estado.replaceAll("_", " ").toLowerCase()],
-                  ["Modelo", selected.modelo_version || "No registrado"],
-                  ["Modelo casillas", selected.modelo_casillas_version || "No registrado"],
-                  ["Estado casillas", selected.estado_casillas?.replaceAll("_", " ").toLowerCase() || "No registrado"],
-                  ["Casillas", String(casillasImagen.length)],
+                  ["Detecciones originales", String(selected.particulas.length)],
+                  ["Casillas YOLO", String(casillasImagen.length)],
                   ...(hayEvaluacionImagen ? [
-                    ["Contabilizadas", String(particulasContadasEnCasillas)],
-                    ["Excluidas", String(particulasExcluidas)],
+                    ["Válidas por casilla", String(particulasContadasEnCasillas)],
+                    ["Excluidas (regla 50 %)", String(particulasExcluidas)],
+                    ["Sin geometría suficiente", String(particulasSinEvaluar)],
                   ] : []),
-                  ["Canal LED", selected.canal_led || "No registrado"],
-                  ["Analizado", formatDate(selected.fecha_analisis, true)],
-                  ["Detecciones", String(selected.particulas.length)],
-                  ["Procesamiento", numeroValido(selected.tiempo_procesamiento_s) === null
-                    ? "No disponible" : `${selected.tiempo_procesamiento_s} s`],
                 ].map(([label, value]) => (
                   <div key={label} className="grid grid-cols-[100px_minmax(0,1fr)] items-start gap-3">
                     <dt className="text-[var(--ink-soft)]">{label}</dt>
@@ -672,6 +743,28 @@ export default function ReportePage({
                   </div>
                 ))}
               </dl>
+              <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+                Cuadrante físico del archivo: <strong className="text-[var(--ink)]">{cuadranteImagen || "No verificable"}</strong>.
+                Solo se identifica cuando el nombre original contiene un código válido al comienzo; no se deduce de las casillas YOLO.
+              </p>
+              <details className="mt-4 border-t border-[var(--line)] pt-3">
+                <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver modelos, estado y otros datos técnicos</summary>
+                <dl className="mt-4 space-y-3 text-xs">
+                  {[
+                    ["Estado", selected.estado.replaceAll("_", " ").toLowerCase()],
+                    ["Modelo", selected.modelo_version || "No registrado"],
+                    ["Modelo casillas", selected.modelo_casillas_version || "No registrado"],
+                    ["Estado casillas", selected.estado_casillas?.replaceAll("_", " ").toLowerCase() || "No registrado"],
+                    ["Canal LED", selected.canal_led || "No registrado"],
+                    ["Analizado", formatDate(selected.fecha_analisis, true)],
+                    ["Procesamiento", numeroValido(selected.tiempo_procesamiento_s) === null
+                      ? "No disponible" : `${selected.tiempo_procesamiento_s} s`],
+                  ].map(([label, value]) => <div key={label} className="grid grid-cols-[100px_minmax(0,1fr)] items-start gap-3">
+                    <dt className="text-[var(--ink-soft)]">{label}</dt>
+                    <dd className="break-words font-medium text-[var(--ink)]">{value}</dd>
+                  </div>)}
+                </dl>
+              </details>
               {!casillasImagen.length && <p className="mt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
                 {selected.estado_casillas ? "No hay casillas registradas para esta imagen; consulta el estado del detector auxiliar." : "Este análisis no contiene resultados del detector de casillas."}
               </p>}
@@ -705,6 +798,15 @@ export default function ReportePage({
                     ? `${etiquetaCasilla(id, casillasImagen.find((casilla) => casilla.id_casilla === id)?.etiqueta)}${marcada.id_casilla === undefined ? " (asignación calculada)" : ""}`
                     : id === null ? "Excluida del conteo (regla del 50 %)" : "Sin evaluación de casillas";
                 })()}</p>
+                {dimensionesSeleccion && <div className="space-y-1 text-xs">
+                  <p>Caja delimitadora: <strong>{numero.format(dimensionesSeleccion.largoPx)} × {numero.format(dimensionesSeleccion.anchoPx)} px</strong></p>
+                  <p>Longitud × ancho de caja: <strong>{dimensionesSeleccion.largoUm !== null
+                    ? `${numero.format(dimensionesSeleccion.largoUm)} × ${numero.format(dimensionesSeleccion.anchoUm!)} µm*`
+                    : "Sin escala calibrada"}</strong></p>
+                  <p>Diámetro circular equivalente 2D (máscara): <strong>{dimensionesSeleccion.diametroUm !== null
+                    ? `${numero.format(dimensionesSeleccion.diametroUm)} µm*` : "No determinado (requiere máscara y escala)"}</strong></p>
+                  <p className="text-[var(--ink-soft)]">Diámetro 2D equivalente calculado a partir del área de máscara registrada; no representa un diámetro físico tridimensional. Longitud y ancho corresponden a la caja calibrada.</p>
+                </div>}
                 <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
                 {poligonoValido ? <details className="border-t border-[var(--line)] py-3">
                   <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
@@ -715,6 +817,37 @@ export default function ReportePage({
             </aside>
           </div>
         </div>
+        <section aria-label="Resumen por casilla de la imagen" className="mt-5 border border-[var(--line-strong)] p-4 sm:p-6">
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <h3 className="font-display text-xl">Conteo por casilla YOLO · imagen {selectedImage + 1}/{details.length}</h3>
+            <p className="font-mono-sci text-xs tabular-nums">
+              {particulasContadasEnCasillas} contabilizadas / {currentParticles.length} detecciones originales
+            </p>
+          </div>
+          <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+            Cada casilla es una región detectada por YOLO, con identificador ordinal propio. Solo se contabilizan partículas con al menos 50 % de su superficie dentro.
+            {cuadranteImagen
+              ? ` El archivo aporta el cuadrante físico ${cuadranteImagen}, independiente de estos identificadores.`
+              : " El nombre original no acredita un cuadrante físico; no se asignan códigos físicos a las casillas."}
+          </p>
+          {casillasImagen.length > 0 ? <div role="region" aria-label="Tabla de conteos por casilla YOLO" tabIndex={0}
+            className="mt-4 overflow-x-auto focus-visible:outline-2 focus-visible:outline-[var(--petrol)]">
+            <table className="w-full min-w-[590px] border-collapse text-left text-xs">
+              <thead><tr className="border-y border-[var(--line-strong)] bg-[var(--paper-soft)]">
+                {["Casilla YOLO", "Nombre del detector", "Confianza de casilla", "Conteo válido (≥50 %)"].map((label) =>
+                  <th scope="col" key={label} className="px-3 py-3 font-semibold">{label}</th>)}
+              </tr></thead>
+              <tbody>{casillasImagen.map((casilla) => <tr key={casilla.id_casilla} className="border-b border-[var(--line)]">
+                <th scope="row" className="px-3 py-3 font-semibold">YOLO #{casilla.id_casilla}</th>
+                <td className="px-3 py-3">{casilla.etiqueta || "Sin etiqueta adicional"}</td>
+                <td className="px-3 py-3 tabular-nums">{numeroValido(casilla.confianza) === null ? "—" : numeroValido(casilla.confianza)!.toFixed(2)}</td>
+                <td className="px-3 py-3 font-semibold tabular-nums">
+                  {currentParticles.filter((particula) => asociacionDe(particula) === casilla.id_casilla).length}
+                </td>
+              </tr>)}</tbody>
+            </table>
+          </div> : <p className="mt-4 text-xs text-[var(--ink-soft)]">Sin casillas válidas detectadas para esta imagen. No se infiere ningún recuento de casillas.</p>}
+        </section>
       </section>
 
       <section aria-label="Registro técnico de detecciones" className="mt-10">
@@ -819,29 +952,29 @@ export default function ReportePage({
 
       <section className="mt-12" aria-label="Indicadores del lote">
         <SeccionCabecera numeroSeccion="03 / SÍNTESIS" titulo="Indicadores del lote"
-          descripcion="Estadísticos descriptivos calculados únicamente sobre las detecciones de los análisis cargados." />
+          descripcion={`Estadísticos descriptivos del lote completo de ${details.length} imágenes, independientes de la imagen elegida. Base estadística: ${alcanceGraficos}.`} />
         <div className="grid gap-x-6 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
           <Kpi valor={numero.format(hayEvaluacionCasillas ? contadasLote : particles.length)}
             etiqueta={hayEvaluacionCasillas ? "Partículas contabilizadas" : "Detecciones registradas"}
             nota={hayEvaluacionCasillas
               ? `${contar(particles.length, "detección registrada", "detecciones registradas")} en ${details.length} imagen(es). ${contar(sinContarLote, "excluida", "excluidas")}${sinEvaluarLote ? `; ${sinEvaluarLote} sin evaluación de casillas.` : "."}`
               : `En ${details.length} imagen(es) analizadas. Sin evaluación de casillas disponible.`} />
-          <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" nota={`Calculada sobre ${confidence.length} puntuaciones válidas.`} />
-          <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" nota={`${areas.length} áreas positivas registradas.`} />
-          <Kpi valor={String(revision)} etiqueta="Bajo umbral de revisión" nota={`Confianza inferior a 0,40 entre ${confidence.length} puntuaciones válidas.`} />
+          <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" nota={`Sobre ${confidence.length} puntuaciones válidas de ${graficasParticles.length} partículas del lote.`} />
+          <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" nota={`${areas.length} áreas positivas de ${graficasParticles.length} partículas del lote.`} />
+          <Kpi valor={String(revision)} etiqueta="Bajo umbral de revisión" nota={`Confianza inferior a 0,40 entre ${confidence.length} puntuaciones válidas del lote.`} />
         </div>
       </section>
 
       <section className="mt-14" aria-label="Análisis exploratorio">
         <SeccionCabecera numeroSeccion="04 / DISTRIBUCIONES" titulo="Análisis exploratorio"
-          descripcion="Distribuciones y relaciones observadas entre las partículas registradas. Los gráficos mantienen los valores originales del análisis." />
-        {particles.length > 0 ? (
+          descripcion={`Gráficos exclusivos del lote completo (${details.length} imágenes); la selección del visor no cambia sus resultados. Base: ${graficasParticles.length} ${alcanceGraficos} de ${particles.length} detecciones originales.`} />
+        {graficasParticles.length > 0 ? (
           <div className="space-y-5">
             <div className="grid gap-5 lg:grid-cols-2">
               <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
                 <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 01 / Confianza</p>
                 <h3 className="mt-2 font-display text-2xl">Distribución de confianza</h3>
-                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">Frecuencia de puntuaciones del modelo por detección · {confidence.length} valores válidos.</p>
+                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">Puntuaciones de {alcanceGraficos} · {confidence.length} valores válidos de {graficasParticles.length} partículas del lote.</p>
                 <div className="mt-5 border-t border-[var(--line)] pt-4">
                   <Histograma data={confidenceBars} label="Histograma de puntuaciones de confianza" destacarPrimeros />
                 </div>
@@ -850,7 +983,7 @@ export default function ReportePage({
               <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
                 <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 02 / Área</p>
                 <h3 className="mt-2 font-display text-2xl">Distribución de áreas</h3>
-                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "Áreas segmentadas cuando hay máscara y áreas de caja en las demás detecciones." : "Área de las cajas; intervalos calculados con las detecciones."}</p>
+                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "Áreas segmentadas cuando hay máscara y áreas de caja en los demás registros." : "Áreas registradas de las cajas."} {areas.length} áreas positivas de {graficasParticles.length} partículas del lote.</p>
                 <div className="mt-5 border-t border-[var(--line)] pt-4">
                   <Histograma data={areaBars} label="Distribución de áreas de cajas detectadas" color="#c08a3e" />
                 </div>
@@ -863,7 +996,7 @@ export default function ReportePage({
                 <div>
                   <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Relación de variables</p>
                   <h3 className="mt-2 font-display text-2xl">Área frente a confianza</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">Cada punto corresponde a una detección con ambas medidas válidas.</p>
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">Cada punto es una partícula del lote con área y confianza válidas; {scatter.length} de {graficasParticles.length} partículas de la base estadística.</p>
                 </div>
                 <label className="flex min-h-10 cursor-pointer items-center gap-2 border border-[var(--line-strong)] px-3 py-2 text-xs">
                   <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={escalaLog} onChange={(event) => setEscalaLog(event.target.checked)} />
@@ -884,10 +1017,10 @@ export default function ReportePage({
                   {tipos.map((item) => <div key={item.clase}>
                     <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
                       <span className="font-medium">{titleCase(item.clase)}</span>
-                      <span className="font-mono-sci text-xs tabular-nums">{item.cantidad} / {Math.round(item.cantidad / particles.length * 100)} %</span>
+                      <span className="font-mono-sci text-xs tabular-nums">{item.cantidad} / {Math.round(item.cantidad / graficasParticles.length * 100)} %</span>
                     </div>
-                    <div className="mt-2 h-1.5 bg-[var(--paper-soft)]" role="img" aria-label={`${titleCase(item.clase)}: ${item.cantidad} detecciones`}>
-                      <div className="h-full bg-[var(--petrol)]" style={{ width: String(item.cantidad / particles.length * 100) + "%" }} />
+                    <div className="mt-2 h-1.5 bg-[var(--paper-soft)]" role="img" aria-label={`${titleCase(item.clase)}: ${item.cantidad} partículas de la base estadística del lote`}>
+                      <div className="h-full bg-[var(--petrol)]" style={{ width: String(item.cantidad / graficasParticles.length * 100) + "%" }} />
                     </div>
                   </div>)}
                 </div>
@@ -896,18 +1029,18 @@ export default function ReportePage({
               <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
                 <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Clasificación / Color</p>
                 <h3 className="mt-2 font-display text-2xl">Colores de partículas</h3>
-                <div className="mt-6 flex flex-wrap gap-2">
-                  {colores.length ? colores.map((item) =>
-                    <span key={item.clase} className="border-b-2 border-[var(--line-strong)] bg-[var(--paper-soft)] px-3 py-2 text-xs">
-                      {titleCase(item.clase)} · <span className="font-mono-sci tabular-nums">{item.cantidad}</span>
-                    </span>,
-                  ) : <p className="text-sm text-[var(--ink-soft)]">Sin colores clasificados.</p>}
-                </div>
+                <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">Distribución de {graficasParticles.length} partículas del lote completo ({alcanceGraficos}). La leyenda incluye las partículas sin clasificación de color.</p>
+                <div className="mt-4"><PastelColores data={colores} total={graficasParticles.length} /></div>
+                <p className="mt-3 text-xs font-semibold">
+                  {colores.length ? `Categoría más frecuente: ${titleCase(colores[0].clase.replaceAll("_", " "))} (${colores[0].cantidad} de ${graficasParticles.length}, ${(colores[0].cantidad / graficasParticles.length * 100).toFixed(1).replace(".", ",")} %).` : "No hay color clasificable."}
+                </p>
                 <p className="mt-6 border-t border-[var(--line)] pt-4 text-[11px] leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "RGB medido en la máscara cuando está disponible; las detecciones sin máscara usan la caja y pueden incluir fondo." : "Sin máscaras: estimación RGB aproximada que puede incluir fondo dentro de la caja."}</p>
               </section>
             </div>
           </div>
-        ) : <p className="border-l-2 border-[var(--line-strong)] bg-[var(--paper-soft)] px-6 py-8 text-sm">El análisis no registró detecciones.</p>}
+        ) : <p className="border-l-2 border-[var(--line-strong)] bg-[var(--paper-soft)] px-6 py-8 text-sm">
+          {particles.length ? "Hay detecciones originales, pero ninguna partícula con casilla válida para gráficos de conteo (regla del 50 %)." : "El análisis no registró detecciones."}
+        </p>}
       </section>
 
       <section aria-label="Notas metodológicas" className="mt-14 border-t-2 border-[var(--ink)] py-7">
@@ -920,7 +1053,7 @@ export default function ReportePage({
             <p><strong className="font-semibold text-[var(--ink)]">Alcance.</strong> Las detecciones y clasificaciones son resultados del modelo de visión computacional; no constituyen confirmación química del material.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja, según los datos disponibles.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de píxeles de la máscara cuando se dispone de segmentación y, en otro caso, del recorte de caja, que puede incluir fondo.</p>
-            <p><strong className="font-semibold text-[var(--ink)]">Exportación CSV.</strong> Incluye las nueve columnas solicitadas por laboratorio. Altura y diámetro son aproximaciones de la caja delimitadora cuando hay calibración; volumen en cm³ queda vacío sin medición tridimensional. Los nombres originales anteriores a esta actualización pueden no estar disponibles.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Exportación CSV.</strong> El laboratorio conserva nueve columnas; la versión extendida agrega casillas y la científica incorpora trazabilidad y mediciones. Longitud y ancho son aproximaciones de caja cuando existe escala. El CSV de laboratorio deja volumen sin datos 3D; el científico puede informar una estimación solo si hay metodología geométrica explícita. Los archivos históricos pueden carecer del nombre original.</p>
           </div>
         </div>
       </section>

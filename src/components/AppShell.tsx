@@ -21,28 +21,35 @@ type Props = {
   children: ReactNode;
 };
 
-const NAV_MAIN: { key: AppView; label: string }[] = [
-  { key: "panel", label: "Panel" },
-  { key: "nueva", label: "Nueva muestra" },
-  { key: "historial", label: "Historial" },
+type NavItem = { key: AppView; label: string; description: string };
+
+const NAV_MAIN: NavItem[] = [
+  { key: "panel", label: "Inicio", description: "Resumen de análisis" },
+  { key: "nueva", label: "Registrar muestra", description: "Datos y carga de imágenes" },
+  { key: "historial", label: "Consultar resultados", description: "Lotes, imágenes y reportes" },
 ];
 
-const NAV_ADMIN: { key: AppView; label: string }[] = [
-  { key: "datasets-analisis-admin", label: "Datasets de análisis" },
-  { key: "usuarios", label: "Usuarios" },
-  { key: "reentrenar", label: "Modelos YOLO" },
+const NAV_ADMIN: NavItem[] = [
+  { key: "datasets-analisis-admin", label: "Administrar lotes", description: "Editar y eliminar registros" },
+  { key: "usuarios", label: "Gestionar usuarios", description: "Cuentas y permisos" },
+  { key: "reentrenar", label: "Administrar modelos", description: "YOLO y modelos de casillas" },
 ];
 
-function NavButton({ item, active, onClick }: { item: { key: AppView; label: string }; active: boolean; onClick: () => void }) {
+function NavButton({ item, active, onClick }: { item: NavItem; active: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      aria-label={item.label}
+      aria-description={item.description}
       aria-current={active ? "page" : undefined}
-      className={`group flex min-h-11 w-full cursor-pointer items-center gap-3 px-5 py-2.5 text-left font-mono-sci text-[11px] uppercase tracking-[0.16em] transition-colors ${active ? "text-[var(--ink)]" : "text-[var(--ink-soft)] hover:text-[var(--ink)]"}`}
+      className={`group flex min-h-14 w-full cursor-pointer items-center gap-3 px-5 py-2.5 text-left transition-colors ${active ? "bg-[var(--paper-soft)] text-[var(--ink)]" : "text-[var(--ink-soft)] hover:bg-[var(--paper-soft)] hover:text-[var(--ink)]"}`}
     >
-      <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full transition-all duration-200 ${active ? "scale-125 bg-[var(--petrol)]" : "bg-[var(--line)] group-hover:bg-[var(--ink-soft)]"}`} />
-      {item.label}
+      <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full transition-all duration-200 ${active ? "scale-125 bg-[var(--petrol)]" : "bg-[var(--line)] group-hover:bg-[var(--ink-soft)]"}`} />
+      <span className="min-w-0">
+        <span className="block font-mono-sci text-[11px] font-semibold uppercase tracking-[0.10em]">{item.label}</span>
+        <span className="mt-1 block text-[11px] leading-snug tracking-normal opacity-80">{item.description}</span>
+      </span>
     </button>
   );
 }

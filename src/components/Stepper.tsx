@@ -1,7 +1,7 @@
 export default function Stepper({ current }: { current: 1 | 2 }) {
   return (
     <ol className="mb-10 flex items-center gap-0 border border-[var(--line-strong)]">
-      {["Datos por lote", "Carga de datos por lote"].map((label, index) => {
+      {["Datos de la muestra", "Imágenes del lote"].map((label, index) => {
         const number = index + 1;
         const active = number === current;
         const done = number < current;
