@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Dispersion, Histograma, PastelColores } from "../components/ReportCharts";
+import { PastelColores } from "../components/ReportCharts";
+import { BarrasPorImagen, MapaCalorCasillas, TamanosPorMorfologia } from "../components/GraficosCientificos";
 import ImagenProtegida from "../components/ImagenProtegida";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, listarDatasetsAnalisis,
@@ -7,10 +8,8 @@ import {
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
-import {
-  areasDetecciones, confianzaDetecciones, dispersionDetecciones, filasDeParticulas,
-  histogramaAreas, histogramaConfianza, longitudCajaUm, mediana, numeroValido, UMBRAL_REVISION,
-} from "../lib/reporte";
+import { filasDeParticulas, longitudCajaUm, numeroValido, UMBRAL_REVISION } from "../lib/reporte";
+import { estadisticasDelLote } from "../lib/estadisticasLote";
 
 const PAGE_SIZE = 20;
 const EMPTY_ANALYSIS_IDS: number[] = [];
@@ -268,7 +267,6 @@ export default function ReportePage({
   const [erroresImagen, setErroresImagen] = useState<Record<number, { original?: boolean; anotada?: boolean }>>({});
   const [tamanoImagen, setTamanoImagen] = useState<{ ancho: number; alto: number } | null>(null);
   const [zoom, setZoom] = useState(false);
-  const [escalaLog, setEscalaLog] = useState(true);
   const [tipo, setTipo] = useState("TODAS");
   const [casillaFiltro, setCasillaFiltro] = useState("TODAS");
   const [mostrarCasillas, setMostrarCasillas] = useState(true);
@@ -333,21 +331,12 @@ export default function ReportePage({
     ] as const))), [details]);
   const asociacionDe = (particula: { id_analisis: number; id_particula: number }) =>
     asignaciones.get(`${particula.id_analisis}-${particula.id_particula}`);
-  const contadasLote = particles.filter((particula) => idCasillaValido(asociacionDe(particula))).length;
-  const sinContarLote = particles.filter((particula) => asociacionDe(particula) === null).length;
-  const sinEvaluarLote = particles.length - contadasLote - sinContarLote;
-  const hayEvaluacionCasillas = details.some((analisis) => Boolean(analisis.casillas?.length) || analisis.estado_casillas === "SIN_DETECCIONES");
-  // Gráficos del LOTE: si existen evaluaciones, solamente partículas con casilla
-  // válida (>=50% de superficie). Los registros crudos siguen accesibles en visor.
-  const graficasParticles = useMemo(() => hayEvaluacionCasillas
-    ? particles.filter((particula) => idCasillaValido(asignaciones.get(`${particula.id_analisis}-${particula.id_particula}`)))
-    : particles, [particles, asignaciones, hayEvaluacionCasillas]);
-  const alcanceGraficos = hayEvaluacionCasillas ? "partículas contabilizadas en casillas (regla ≥50 %)" : "detecciones originales, sin evaluación de casillas";
-  const confidence = useMemo(() => confianzaDetecciones(graficasParticles), [graficasParticles]);
-  const areas = useMemo(() => areasDetecciones(graficasParticles), [graficasParticles]);
-  const confidenceBars = useMemo(() => histogramaConfianza(graficasParticles), [graficasParticles]);
-  const areaBars = useMemo(() => histogramaAreas(graficasParticles), [graficasParticles]);
-  const scatter = useMemo(() => dispersionDetecciones(graficasParticles), [graficasParticles]);
+  const estadisticas = useMemo(() => estadisticasDelLote(details, asignaciones), [details, asignaciones]);
+  const graficasParticles = estadisticas.contabilizadas;
+  const contadasLote = graficasParticles.length;
+  const sinContarLote = estadisticas.excluidas;
+  const imagenesSinEvaluacion = details.length - estadisticas.imagenesEvaluadas;
+  const alcanceGraficos = `${contadasLote} contabilizadas de ${particles.length} detecciones originales, ${estadisticas.imagenesEvaluadas} de ${details.length} imágenes evaluadas`;
   const first = details[0];
   const selected = details[Math.min(selectedImage, details.length - 1)];
   useEffect(() => {
@@ -375,12 +364,7 @@ export default function ReportePage({
     : `${details.length} análisis completados`;
   const imagenesRegistradas = typeof dataset?.total_imagenes === "number"
     ? dataset.total_imagenes : null;
-  const revision = confidence.filter((n) => n < UMBRAL_REVISION).length;
-  const tipos = useMemo(() => {
-    const counts = new Map<string, number>();
-    graficasParticles.forEach((particle) => counts.set(particle.clase_n4, (counts.get(particle.clase_n4) || 0) + 1));
-    return Array.from(counts, ([clase, cantidad]) => ({ clase, cantidad })).sort((a, b) => b.cantidad - a.cantidad);
-  }, [graficasParticles]);
+  const revision = estadisticas.bajoUmbral;
   const tiposImagen = useMemo(() => [...new Set(currentParticles.map((p) => p.clase_n4))]
     .sort(), [currentParticles]);
   const casillasImagen = useMemo(() => (Array.isArray(selected?.casillas) ? selected.casillas : [])
@@ -391,15 +375,7 @@ export default function ReportePage({
   const particulasExcluidas = currentParticles.filter((particula) => asociacionDe(particula) === null).length;
   const particulasSinEvaluar = currentParticles.length - particulasContadasEnCasillas - particulasExcluidas;
   const haySinCasilla = particulasExcluidas > 0;
-  const colores = useMemo(() => {
-    const counts = new Map<string, number>();
-    graficasParticles.forEach((particle) => {
-      const categoria = particle.clase_n3?.trim() || "SIN_CLASIFICAR";
-      counts.set(categoria, (counts.get(categoria) || 0) + 1);
-    });
-    return Array.from(counts, ([clase, cantidad]) => ({ clase, cantidad }))
-      .sort((a, b) => b.cantidad - a.cantidad || a.clase.localeCompare(b.clase));
-  }, [graficasParticles]);
+  const colores = estadisticas.colores;
   const cuadranteImagen = cuadranteFisico(selected?.nombre_archivo_original);
   const filtradas = useMemo(() => currentParticles.filter((particle) =>
     (!hayEvaluacionImagen || mostrarExcluidas || idCasillaValido(asignaciones.get(`${particle.id_analisis}-${particle.id_particula}`))) &&
@@ -431,7 +407,6 @@ export default function ReportePage({
   const poligonoValido = Boolean(poligono && poligono.length >= 3 && poligono.every(
     (p) => p.length === 2 && p.every((v) => Number.isFinite(v)),
   ));
-  const tieneMascaras = graficasParticles.some((p) => p.fuente_color === "MASCARA" && p.segmentacion_xy?.length);
 
   async function exportarCsv(formato: "laboratorio" | "casillas" | "cientifico" = "laboratorio") {
     if (exporting) return;
@@ -952,95 +927,81 @@ export default function ReportePage({
 
       <section className="mt-12" aria-label="Indicadores del lote">
         <SeccionCabecera numeroSeccion="03 / SÍNTESIS" titulo="Indicadores del lote"
-          descripcion={`Estadísticos descriptivos del lote completo de ${details.length} imágenes, independientes de la imagen elegida. Base estadística: ${alcanceGraficos}.`} />
+          descripcion={`Resumen de las ${details.length} imágenes analizadas del lote. Los indicadores no cambian al seleccionar una imagen. ${alcanceGraficos}.`} />
         <div className="grid gap-x-6 gap-y-6 sm:grid-cols-2 xl:grid-cols-4">
-          <Kpi valor={numero.format(hayEvaluacionCasillas ? contadasLote : particles.length)}
-            etiqueta={hayEvaluacionCasillas ? "Partículas contabilizadas" : "Detecciones registradas"}
-            nota={hayEvaluacionCasillas
-              ? `${contar(particles.length, "detección registrada", "detecciones registradas")} en ${details.length} imagen(es). ${contar(sinContarLote, "excluida", "excluidas")}${sinEvaluarLote ? `; ${sinEvaluarLote} sin evaluación de casillas.` : "."}`
-              : `En ${details.length} imagen(es) analizadas. Sin evaluación de casillas disponible.`} />
-          <Kpi valor={mediana(confidence)?.toFixed(2) ?? "—"} etiqueta="Confianza mediana" nota={`Sobre ${confidence.length} puntuaciones válidas de ${graficasParticles.length} partículas del lote.`} />
-          <Kpi valor={mediana(areas) === null ? "—" : numero.format(mediana(areas)!)} etiqueta="Área mediana (µm²*)" nota={`${areas.length} áreas positivas de ${graficasParticles.length} partículas del lote.`} />
-          <Kpi valor={String(revision)} etiqueta="Bajo umbral de revisión" nota={`Confianza inferior a 0,40 entre ${confidence.length} puntuaciones válidas del lote.`} />
+          <Kpi valor={numero.format(contadasLote)} etiqueta="Partículas contabilizadas"
+            nota={`De ${particles.length} detecciones originales. Solo con casilla válida y superposición ≥50 %.`} />
+          <Kpi valor={`${estadisticas.imagenesEvaluadas}/${details.length}`} etiqueta="Imágenes evaluadas"
+            nota={imagenesSinEvaluacion
+              ? `${imagenesSinEvaluacion} imágenes analizadas sin resultado verificable del detector de casillas.`
+              : "Todas las imágenes analizadas disponen de evaluación de casillas."} />
+          <Kpi valor={`${estadisticas.conteoFormas.fibras} / ${estadisticas.conteoFormas.fragmentos}`} etiqueta="Fibras / fragmentos"
+            nota={`Formas de las partículas contabilizadas${estadisticas.conteoFormas.otras ? `; ${estadisticas.conteoFormas.otras} de otras clases.` : "."}`} />
+          <Kpi valor={String(estadisticas.imagenes.filter((i) => i.evaluada && i.fibras + i.fragmentos + i.otras > 0).length)}
+            etiqueta="Imágenes con partículas" nota="Imágenes evaluadas que contienen al menos una partícula contabilizada." />
         </div>
+        <details className="mt-4 border border-[var(--line-strong)] bg-[var(--paper-soft)] px-5 py-4" aria-label="Calidad del análisis del lote">
+          <summary className="cursor-pointer text-sm font-semibold text-[var(--petrol)]">Calidad del análisis y registros por revisar</summary>
+          <div className="mt-4 grid gap-4 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            <p><strong className="block text-lg tabular-nums text-[var(--ink)]">{sinContarLote}</strong> Detecciones excluidas por no cumplir la regla del 50 %.</p>
+            <p><strong className="block text-lg tabular-nums text-[var(--ink)]">{estadisticas.deteccionesSinEvaluar}</strong> Detecciones de imágenes sin evaluación de casillas.</p>
+            <p><strong className="block text-lg tabular-nums text-[var(--ink)]">{estadisticas.sinGeometria}</strong> Detecciones con asociación geométrica no verificable.</p>
+            <p><strong className="block text-lg tabular-nums text-[var(--ink)]">{revision}</strong> Partículas contabilizadas con confianza inferior a 0,40.</p>
+            <p><strong className="block text-lg tabular-nums text-[var(--ink)]">{estadisticas.tamanos.reduce((s, g) => s + g.sinMedida, 0)}</strong> Fibras o fragmentos contabilizados sin tamaño comparable.</p>
+            <p><strong className="block text-lg tabular-nums text-[var(--ink)]">{Math.max(0, (imagenesRegistradas ?? details.length) - details.length)}</strong> Imágenes del lote sin análisis completado en este informe.</p>
+          </div>
+          <p className="mt-4 text-[11px] leading-relaxed text-[var(--ink-soft)]">Las detecciones no evaluadas no se presentan como cero ni se suman a los gráficos de partículas contabilizadas. La confianza de YOLO informa una revisión técnica, no identifica la composición química del material.</p>
+        </details>
       </section>
 
-      <section className="mt-14" aria-label="Análisis exploratorio">
-        <SeccionCabecera numeroSeccion="04 / DISTRIBUCIONES" titulo="Análisis exploratorio"
-          descripcion={`Gráficos exclusivos del lote completo (${details.length} imágenes); la selección del visor no cambia sus resultados. Base: ${graficasParticles.length} ${alcanceGraficos} de ${particles.length} detecciones originales.`} />
-        {graficasParticles.length > 0 ? (
-          <div className="space-y-5">
-            <div className="grid gap-5 lg:grid-cols-2">
-              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
-                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 01 / Confianza</p>
-                <h3 className="mt-2 font-display text-2xl">Distribución de confianza</h3>
-                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">Puntuaciones de {alcanceGraficos} · {confidence.length} valores válidos de {graficasParticles.length} partículas del lote.</p>
-                <div className="mt-5 border-t border-[var(--line)] pt-4">
-                  <Histograma data={confidenceBars} label="Histograma de puntuaciones de confianza" destacarPrimeros />
-                </div>
-                <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">El umbral de revisión se sitúa en 0,40; no es una garantía de identificación.</p>
-              </section>
-              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
-                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 02 / Área</p>
-                <h3 className="mt-2 font-display text-2xl">Distribución de áreas</h3>
-                <p className="mt-1 min-h-10 text-xs leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "Áreas segmentadas cuando hay máscara y áreas de caja en los demás registros." : "Áreas registradas de las cajas."} {areas.length} áreas positivas de {graficasParticles.length} partículas del lote.</p>
-                <div className="mt-5 border-t border-[var(--line)] pt-4">
-                  <Histograma data={areaBars} label="Distribución de áreas de cajas detectadas" color="#c08a3e" />
-                </div>
-                <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">{areas.length} áreas positivas en los registros consultados.</p>
-              </section>
+      <section className="mt-14" aria-label="Análisis científico del lote">
+        <SeccionCabecera numeroSeccion="04 / CARACTERIZACIÓN" titulo="Distribución de partículas del lote"
+          descripcion={`Tres gráficos principales de cantidad, tamaño y localización en casillas, más la distribución cromática complementaria. ${alcanceGraficos}. La selección del visor no modifica las estadísticas.`} />
+        <div className="space-y-6">
+          <section className="border border-[var(--line-strong)] p-4 sm:p-6">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 01 / Abundancia observada</p>
+            <h3 className="mt-2 font-display text-2xl">Partículas por imagen y forma</h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+              Total del lote analizado: {estadisticas.conteoFormas.fibras} fibras, {estadisticas.conteoFormas.fragmentos} fragmentos
+              {estadisticas.conteoFormas.otras ? ` y ${estadisticas.conteoFormas.otras} de otras formas` : ""}.
+              {imagenesSinEvaluacion ? ` ${imagenesSinEvaluacion} imágenes sin evaluación de casillas: no se consideran ceros.` : ""}
+            </p>
+            <div className="mt-5 border-t border-[var(--line)] pt-4">
+              <BarrasPorImagen imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />
             </div>
-
-            <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
-              <div className="flex flex-wrap items-end justify-between gap-5">
-                <div>
-                  <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Relación de variables</p>
-                  <h3 className="mt-2 font-display text-2xl">Área frente a confianza</h3>
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--ink-soft)]">Cada punto es una partícula del lote con área y confianza válidas; {scatter.length} de {graficasParticles.length} partículas de la base estadística.</p>
-                </div>
-                <label className="flex min-h-10 cursor-pointer items-center gap-2 border border-[var(--line-strong)] px-3 py-2 text-xs">
-                  <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]" checked={escalaLog} onChange={(event) => setEscalaLog(event.target.checked)} />
-                  Escala logarítmica del área
-                </label>
-              </div>
-              <div className="mt-5 border-t border-[var(--line)] pt-4">
-                <Dispersion data={scatter} logaritmica={escalaLog && areas.length > 1 && Math.min(...areas) !== Math.max(...areas)} />
-              </div>
-              <p className="mt-3 text-[11px] text-[var(--ink-soft)]">{scatter.length} pares área–confianza disponibles.</p>
-            </section>
-
-            <div className="grid gap-5 lg:grid-cols-2">
-              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
-                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Clasificación / Forma</p>
-                <h3 className="mt-2 font-display text-2xl">Tipos detectados</h3>
-                <div className="mt-6 space-y-5">
-                  {tipos.map((item) => <div key={item.clase}>
-                    <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                      <span className="font-medium">{titleCase(item.clase)}</span>
-                      <span className="font-mono-sci text-xs tabular-nums">{item.cantidad} / {Math.round(item.cantidad / graficasParticles.length * 100)} %</span>
-                    </div>
-                    <div className="mt-2 h-1.5 bg-[var(--paper-soft)]" role="img" aria-label={`${titleCase(item.clase)}: ${item.cantidad} partículas de la base estadística del lote`}>
-                      <div className="h-full bg-[var(--petrol)]" style={{ width: String(item.cantidad / graficasParticles.length * 100) + "%" }} />
-                    </div>
-                  </div>)}
-                </div>
-                <p className="mt-6 border-t border-[var(--line)] pt-4 text-[11px] leading-relaxed text-[var(--ink-soft)]">Clasificación morfológica generada por el modelo.</p>
-              </section>
-              <section className="min-w-0 border border-[var(--line-strong)] p-4 sm:p-6">
-                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Clasificación / Color</p>
-                <h3 className="mt-2 font-display text-2xl">Colores de partículas</h3>
-                <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">Distribución de {graficasParticles.length} partículas del lote completo ({alcanceGraficos}). La leyenda incluye las partículas sin clasificación de color.</p>
-                <div className="mt-4"><PastelColores data={colores} total={graficasParticles.length} /></div>
-                <p className="mt-3 text-xs font-semibold">
-                  {colores.length ? `Categoría más frecuente: ${titleCase(colores[0].clase.replaceAll("_", " "))} (${colores[0].cantidad} de ${graficasParticles.length}, ${(colores[0].cantidad / graficasParticles.length * 100).toFixed(1).replace(".", ",")} %).` : "No hay color clasificable."}
-                </p>
-                <p className="mt-6 border-t border-[var(--line)] pt-4 text-[11px] leading-relaxed text-[var(--ink-soft)]">{tieneMascaras ? "RGB medido en la máscara cuando está disponible; las detecciones sin máscara usan la caja y pueden incluir fondo." : "Sin máscaras: estimación RGB aproximada que puede incluir fondo dentro de la caja."}</p>
-              </section>
+          </section>
+          <section className="border border-[var(--line-strong)] p-4 sm:p-6">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 02 / Caracterización dimensional</p>
+            <h3 className="mt-2 font-display text-2xl">Distribución de tamaños por morfología</h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+              Magnitudes 2D distintas y separadas: para fibras, lado mayor de la caja calibrada;
+              para fragmentos, diámetro de círculo equivalente al área segmentada.
+              Sin máscara o escala no se calcula diámetro, y nunca se infiere espesor ni volumen.
+            </p>
+            <div className="mt-5 border-t border-[var(--line)] pt-4">
+              <TamanosPorMorfologia grupos={estadisticas.tamanos} />
             </div>
-          </div>
-        ) : <p className="border-l-2 border-[var(--line-strong)] bg-[var(--paper-soft)] px-6 py-8 text-sm">
-          {particles.length ? "Hay detecciones originales, pero ninguna partícula con casilla válida para gráficos de conteo (regla del 50 %)." : "El análisis no registró detecciones."}
-        </p>}
+          </section>
+          <section className="border border-[var(--line-strong)] p-4 sm:p-6">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Localización en el lote</p>
+            <h3 className="mt-2 font-display text-2xl">Mapa de calor por imagen y casilla</h3>
+            <div className="mt-5 border-t border-[var(--line)] pt-4">
+              <MapaCalorCasillas imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />
+            </div>
+          </section>
+          <section className="border border-[var(--line-strong)] p-4 sm:p-6">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Complementario / Color aparente</p>
+            <h3 className="mt-2 font-display text-2xl">Colores de partículas</h3>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">
+              Distribución sobre {contadasLote} partículas contabilizadas del lote; incluye color indeterminado cuando corresponda.
+              RGB aparente de micrografía: no confirma composición química ni evita posibles efectos de fondo e iluminación.
+            </p>
+            <div className="mt-4"><PastelColores data={colores} total={contadasLote} /></div>
+            <p className="mt-3 text-xs font-semibold">
+              {colores.length ? `Categoría más frecuente: ${titleCase(colores[0].clase.replaceAll("_", " "))} (${colores[0].cantidad} de ${contadasLote}, ${(colores[0].cantidad / contadasLote * 100).toFixed(1).replace(".", ",")} %).` : "Sin partículas contabilizadas para caracterizar por color."}
+            </p>
+          </section>
+        </div>
       </section>
 
       <section aria-label="Notas metodológicas" className="mt-14 border-t-2 border-[var(--ink)] py-7">

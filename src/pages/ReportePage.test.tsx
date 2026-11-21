@@ -15,8 +15,6 @@ vi.mock("../lib/api", async (importOriginal) => ({
   descargarImagenProtegida: descargarImagen,
 }));
 vi.mock("../components/ReportCharts", () => ({
-  Dispersion: () => <div data-testid="dispersion">Gráfico de dispersión</div>,
-  Histograma: ({ label }: { label: string }) => <div data-testid="histograma">{label}</div>,
   PastelColores: ({ data, total }: { data: { clase: string; cantidad: number }[]; total: number }) =>
     <div data-testid="pastel-colores">Pastel: {total} partículas · {data.map((item) => `${item.clase}=${item.cantidad}`).join(", ")}</div>,
 }));
@@ -191,10 +189,12 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110]} />);
     await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
     expect(obtener).toHaveBeenCalledWith(110);
-    expect(screen.getByText("Distribución de confianza")).toBeTruthy();
-    expect(screen.getByText("Tipos detectados")).toBeTruthy();
-    expect(screen.getAllByTestId("histograma")).toHaveLength(2);
-    expect(screen.getByTestId("dispersion")).toBeTruthy();
+    expect(screen.getByText("Partículas por imagen y forma")).toBeTruthy();
+    expect(screen.getByText("Distribución de tamaños por morfología")).toBeTruthy();
+    expect(screen.getByText("Mapa de calor por imagen y casilla")).toBeTruthy();
+    expect(screen.getByText("Colores de partículas")).toBeTruthy();
+    expect(screen.queryByText("Distribución de confianza")).toBeNull();
+    expect(screen.queryByText("Área frente a confianza")).toBeNull();
   });
 
   it("muestra primero la imagen y luego la tabla con Forma y Longitud", async () => {
@@ -264,7 +264,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#28" })).toBeNull();
     // Resumenes y gráficos siguen representando el lote, no solo la selección.
-    expect(screen.getByText(/En 2 imagen\(es\) analizadas/)).toBeTruthy();
+    expect(screen.getAllByText(/0 contabilizadas de 2 detecciones originales, 0 de 2 imágenes evaluadas/)).toHaveLength(2);
   });
 
   it("superpone casillas y partículas en capas independientes y muestra la trazabilidad auxiliar", async () => {
@@ -354,7 +354,7 @@ describe("reporte de análisis y exportación CP-08", () => {
 
     const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
     expect(screen.getByRole("note").textContent).toContain("1 partícula contabilizada en casillas");
-    expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toMatch(/1.*2 detecciones registradas/);
+    expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toMatch(/1.*2 detecciones originales/);
     expect(screen.getByTestId("pastel-colores").textContent).toContain("Pastel: 1 partículas");
     expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
@@ -419,7 +419,9 @@ describe("reporte de análisis y exportación CP-08", () => {
     obtener.mockResolvedValue(analysis(110, [baseParticle]));
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
-    expect(screen.getByText("Detecciones registradas").parentElement?.textContent).toMatch(/1.*Sin evaluación de casillas disponible/);
+    expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toContain("0");
+    expect(screen.getByText("Imágenes evaluadas").parentElement?.textContent).toContain("0/1");
+    expect(screen.getByRole("button", { name: /Ver imagen 1: sin evaluación de casillas/ })).toBeTruthy();
     expect(screen.queryByLabelText(/detecciones excluidas para revisión/)).toBeNull();
   });
 
@@ -559,12 +561,13 @@ describe("reporte de análisis y exportación CP-08", () => {
   it("identifica análisis sin detecciones y deshabilita vista anotada ausente", async () => {
     obtener.mockResolvedValue(analysis(110, []));
     render(<ReportePage analysisIds={[110]} />);
-    await waitFor(() => expect(screen.getByText("El análisis no registró detecciones.")).toBeTruthy());
+    await screen.findByText("QA-18");
     expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Original" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.queryByText(/su archivo anotado no fue incluido/)).toBeNull();
-    expect(screen.getByText("Confianza mediana").parentElement?.textContent).toContain("—");
-    expect(screen.getByText("Área mediana (µm²*)").parentElement?.textContent).toContain("—");
+    expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toContain("0");
+    expect(screen.getByText("Imágenes evaluadas").parentElement?.textContent).toContain("0/1");
+    expect(screen.getByText(/Ninguna imagen del lote contiene casillas geométricamente válidas/)).toBeTruthy();
     expect(screen.queryByText("Figura 01 / Confianza")).toBeNull();
   });
 
@@ -587,7 +590,8 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByRole("figure")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Detecciones" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Error de imagen QA" }));
-    await waitFor(() => expect(screen.getByRole("status").textContent).toContain("no se pudo cargar"));
+    await waitFor(() => expect(screen.getAllByRole("status").some((nodo) =>
+      nodo.textContent?.includes("no se pudo cargar"))).toBe(true));
     expect(screen.getByRole("button", { name: "Detecciones" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Error de imagen QA" }));
     expect(screen.getByText("No hay imagen disponible.")).toBeTruthy();
@@ -599,7 +603,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     obtener.mockRejectedValue(new Error("sin conexión"));
     render(<ReportePage analysisIds={[110]} />);
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo cargar el reporte"));
-    expect(screen.queryByText("Distribución de confianza")).toBeNull();
+    expect(screen.queryByText("Partículas por imagen y forma")).toBeNull();
   });
 
   it("permite filtrar y localizar una detección; cambia de imagen en consolidado", async () => {
@@ -656,9 +660,14 @@ describe("reporte de análisis y exportación CP-08", () => {
   });
 
   it("navega con botones anterior/siguiente, deshabilita extremos y sincroniza tabla sin cambiar distribución del lote", async () => {
-    obtener.mockImplementation(async (id: number) => id === 111
-      ? analysis(id, [{ ...baseParticle, id_particula: 28, clase_n3: "ROJO", clase_n4: "FRAGMENTO" }])
-      : analysis(id));
+    obtener.mockImplementation(async (id: number) => ({
+      ...analysis(id, id === 111
+        ? [{ ...baseParticle, id_particula: 28, clase_n3: "ROJO", clase_n4: "FRAGMENTO" }]
+        : [baseParticle]),
+      estado_casillas: "COMPLETADO",
+      casillas: [{ id_casilla: 4, etiqueta: "Casilla 1",
+        bbox_xyxy: [0, 0, 100, 100], confianza: 0.9, cantidad_particulas: 1 }],
+    }));
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
     const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
@@ -679,6 +688,39 @@ describe("reporte de análisis y exportación CP-08", () => {
     fireEvent.click(anterior);
     expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
     expect(anterior.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("presenta mapa de calor y barras del lote sin convertir imágenes no evaluadas en cero", async () => {
+    obtener.mockImplementation(async (id: number) => id === 110
+      ? {
+        ...analysis(id, [
+          { ...baseParticle, id_casilla: 4 },
+          { ...baseParticle, id_particula: 6, id_casilla: 4, clase_n4: "FRAGMENTO" },
+        ]),
+        estado_casillas: "COMPLETADO",
+        casillas: [{ id_casilla: 4, etiqueta: "Casilla 1",
+          bbox_xyxy: [0, 0, 100, 100], confianza: 0.91, cantidad_particulas: 2 }],
+      }
+      : {
+        ...analysis(id, [{ ...baseParticle, id_particula: 28 }]),
+        estado_casillas: "ERROR",
+        casillas: [],
+      });
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toContain("2");
+    expect(screen.getByText("Imágenes evaluadas").parentElement?.textContent).toContain("1/2");
+    expect(screen.getByRole("button", { name: /Ver imagen 1: 2 partículas contabilizadas/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Ver imagen 2: sin evaluación de casillas/ })).toBeTruthy();
+    const mapa = screen.getByRole("region", { name: "Mapa de calor por imagen y casilla ordinal" });
+    expect(within(mapa).getByRole("button", { name: "Imagen 1, Casilla 1: 2 partículas contabilizadas" })).toBeTruthy();
+    expect(within(mapa).getByText("Sin evaluar: no equivale a cero")).toBeTruthy();
+    const colorLote = screen.getByTestId("pastel-colores").textContent;
+    expect(colorLote).toContain("Pastel: 2 partículas");
+    fireEvent.click(screen.getByRole("button", { name: /Ver imagen 2: sin evaluación de casillas/ }));
+    expect(within(screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" }))
+      .getByRole("button", { name: "#28" })).toBeTruthy();
+    expect(screen.getByTestId("pastel-colores").textContent).toEqual(colorLote);
   });
 
   it("separa casilla YOLO del cuadrante físico verificado e informa mediciones calibradas sin estimar volumen", async () => {
