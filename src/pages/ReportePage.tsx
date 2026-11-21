@@ -171,7 +171,8 @@ async function cargarDatosReporte(datasetId: number | null, analysisIds: number[
   if (!analysisIds.length) throw new ApiError("No se seleccionó ningún análisis.");
   // Compatibilidad con enlaces anteriores /reporte?ids=...; nunca mezclar
   // imágenes de distintos DATASETM solo por compartir id_muestra.
-  const details = await Promise.all(analysisIds.map((id) => obtenerAnalisis(id)));
+  const idsUnicos = [...new Set(analysisIds)];
+  const details = await Promise.all(idsUnicos.map((id) => obtenerAnalisis(id)));
   const sampleId = details[0]?.muestra.id_muestra;
   if (details.some((item) => item.muestra.id_muestra !== sampleId)) {
     throw new ApiError("Los análisis seleccionados pertenecen a muestras diferentes.");
@@ -202,11 +203,11 @@ async function cargarDatosReporte(datasetId: number | null, analysisIds: number[
   for (const id of [...new Set(candidates)]) {
     const dataset = await obtenerDatasetAnalisis(id, admin);
     const belong = new Set(dataset.analisis.map((item) => item.id_analisis));
-    if (analysisIds.every((idAnalisis) => belong.has(idAnalisis))) {
+    if (idsUnicos.every((idAnalisis) => belong.has(idAnalisis))) {
       return { details, datasetId: id, dataset };
     }
   }
-  if (analysisIds.length === 1) return { details, datasetId: null, dataset: null };
+  if (idsUnicos.length === 1) return { details, datasetId: null, dataset: null };
   throw new ApiError("No se pudo verificar que todas las imágenes pertenecen al mismo dataset.");
 }
 
@@ -259,8 +260,7 @@ export default function ReportePage({
   const [loadedDatasetId, setLoadedDatasetId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState<"csv" | "csv-casillas" | "csv-cientifico" | "pdf" | null>(null);
-  const [csvPendiente, setCsvPendiente] = useState<"laboratorio" | "casillas" | "cientifico" | null>(null);
+  const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
@@ -300,7 +300,6 @@ export default function ReportePage({
     setMostrarExcluidas(false);
     setErroresImagen({});
     setModoImagen("anotada");
-    setCsvPendiente(null);
 
     if (!analysisIds.length && !datasetId) {
       setError("No se seleccionó ningún análisis.");
@@ -410,13 +409,19 @@ export default function ReportePage({
     (p) => p.length === 2 && p.every((v) => Number.isFinite(v)),
   ));
 
-  async function exportarCsv(formato: "laboratorio" | "casillas" | "cientifico" = "laboratorio") {
+  async function exportarCsv() {
     if (exporting) return;
-    setExporting(formato === "casillas" ? "csv-casillas" : formato === "cientifico" ? "csv-cientifico" : "csv");
+    setExporting("csv");
     setError("");
     try {
-      await descargarResultadosCsv({ analisisIds: details.map((item) => item.id_analisis),
-        ...(formato === "laboratorio" ? {} : { formato }),
+      await descargarResultadosCsv({
+        analisisIds: details.map((item) => item.id_analisis),
+        formato: "laboratorio",
+        archivo: {
+          codigoMuestra: first.muestra.codigo,
+          datasetId: loadedDatasetId,
+          fechaColecta: first.muestra.fecha_colecta,
+        },
       });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el CSV.");
@@ -493,20 +498,9 @@ export default function ReportePage({
           </div>
           <div className="flex flex-wrap items-end gap-2 lg:justify-end" aria-label="Exportaciones del informe">
             <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting)} onClick={() => setCsvPendiente("laboratorio")}
+              disabled={Boolean(exporting)} onClick={() => void exportarCsv()}
               title="Formato de laboratorio de 9 columnas exactas: Línea, Cuadrado, Cantidad, Tipo, Color y dimensiones disponibles. El volumen requiere medición 3D.">
               {exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}
-            </button>
-            <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting) || !details.some((item) => Boolean(item.casillas?.length))}
-              onClick={() => setCsvPendiente("casillas")}
-              title="Formato extendido: agrega la casilla detectada y la cantidad de partículas de esa casilla. La identificación es ordinal, no el código físico de cuadrícula.">
-              {exporting === "csv-casillas" ? "Exportando casillas…" : "CSV con casillas"}
-            </button>
-            <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting)} onClick={() => setCsvPendiente("cientifico")}
-              title="Exportación científica con trazabilidad, casilla YOLO, cuadrante físico verificable, mediciones y metodología.">
-              {exporting === "csv-cientifico" ? "Exportando científico…" : "CSV científico"}
             </button>
             <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>
@@ -514,6 +508,9 @@ export default function ReportePage({
             </button>
           </div>
         </div>
+        <p className="border-t border-[var(--line)] py-2 text-right text-[11px] text-[var(--ink-soft)]">
+          CSV de todas las imágenes del lote · Formato laboratorio de 9 columnas
+        </p>
         <dl aria-label="Trazabilidad del análisis" className="grid grid-cols-2 gap-x-4 gap-y-5 border-y border-[var(--line-strong)] py-5 md:grid-cols-3 lg:grid-cols-6">
           <Metadato label="Dataset · ID" value={loadedDatasetId ? `#${loadedDatasetId}` : "No verificado"} />
           <Metadato label="Muestra · ID" value={`#${first.muestra.id_muestra}`} />
@@ -541,31 +538,6 @@ export default function ReportePage({
         </p>
       </header>
       {error && <p role="alert" className="my-5 border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">{error}</p>}
-      {csvPendiente && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 px-4 py-8">
-        <div role="dialog" aria-modal="true" aria-labelledby="confirmar-csv-titulo"
-          className="w-full max-w-lg border-t-4 border-[var(--petrol)] bg-[var(--paper)] p-6 shadow-xl sm:p-8">
-          <h2 id="confirmar-csv-titulo" className="font-display text-2xl">Confirmar exportación CSV</h2>
-          <p className="mt-4 text-sm leading-relaxed">
-            La descarga incluirá <strong>TODAS las {details.length} imágenes analizadas del lote</strong>,
-            aunque esté seleccionada únicamente la imagen {selectedImage + 1}.
-            Las imágenes sin partículas no producen filas de detecciones.
-          </p>
-          <p className="mt-3 text-sm leading-relaxed text-[var(--ink-soft)]">
-            {csvPendiente === "laboratorio"
-              ? "Formato laboratorio: exactamente 9 columnas. Una fila por detección original; el volumen queda vacío sin datos tridimensionales."
-              : csvPendiente === "casillas"
-                ? "Formato extendido por casillas: 9 columnas del laboratorio más casilla YOLO y cantidad contabilizada. La regla del 50 % determina la cantidad, conservando las detecciones originales para revisión."
-                : "Formato científico: trazabilidad de lote, análisis e imagen, casilla YOLO y cuadrante físico únicamente si el nombre lo identifica, medidas calibradas, color y metodología. El volumen estimado solo figura cuando existe una hipótesis geométrica documentada."}
-          </p>
-          <div className="mt-7 flex flex-wrap justify-end gap-3">
-            <button type="button" onClick={() => setCsvPendiente(null)}
-              className="min-h-11 border border-[var(--line-strong)] px-5 py-2 text-xs font-semibold">Cancelar</button>
-            <button type="button" onClick={() => { const formato = csvPendiente; setCsvPendiente(null); void exportarCsv(formato); }}
-              className="min-h-11 bg-[var(--petrol)] px-5 py-2 text-xs font-semibold text-white">Confirmar exportación</button>
-          </div>
-        </div>
-      </div>}
-
       <section id="visor-detecciones" className="mt-14 scroll-mt-6">
         <SeccionCabecera numeroSeccion="01 / INSPECCIÓN" titulo="Imagen analizada"
           descripcion="Seleccione una micrografía del lote para inspeccionarla. La tabla siguiente mostrará únicamente las partículas de la imagen seleccionada." />
@@ -1016,7 +988,7 @@ export default function ReportePage({
             <p><strong className="font-semibold text-[var(--ink)]">Alcance.</strong> Las detecciones y clasificaciones son resultados del modelo de visión computacional; no constituyen confirmación química del material.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja, según los datos disponibles.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de píxeles de la máscara cuando se dispone de segmentación y, en otro caso, del recorte de caja, que puede incluir fondo.</p>
-            <p><strong className="font-semibold text-[var(--ink)]">Exportación CSV.</strong> El laboratorio conserva nueve columnas; la versión extendida agrega casillas y la científica incorpora trazabilidad y mediciones. Longitud y ancho son aproximaciones de caja cuando existe escala. El CSV de laboratorio deja volumen sin datos 3D; el científico puede informar una estimación solo si hay metodología geométrica explícita. Los archivos históricos pueden carecer del nombre original.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Exportación CSV.</strong> El archivo reúne las detecciones de todas las imágenes del lote en las nueve columnas del formato de laboratorio. Longitud y ancho son aproximaciones de caja cuando existe escala; el volumen queda vacío sin medición 3D. Los archivos históricos pueden carecer del nombre original.</p>
           </div>
         </div>
       </section>

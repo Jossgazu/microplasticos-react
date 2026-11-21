@@ -691,11 +691,41 @@ export async function seguirAnalisis(
   throw new ApiError("La consulta del análisis tardó demasiado. Puedes reanudarla sin subir de nuevo la imagen.");
 }
 
-export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[]; formato?: "laboratorio" | "casillas" | "cientifico" | "tecnico" }): Promise<void> {
+type MetadatosArchivoCsv = {
+  codigoMuestra?: string | null;
+  datasetId?: number | null;
+  fechaColecta?: string | null;
+};
+
+/** Nombre de descarga basado en los datos del lote y la fecha local de Perú. */
+export function nombreArchivoResultadosCsv(archivo: MetadatosArchivoCsv, fechaExportacion = new Date()): string {
+  const codigo = (archivo.codigoMuestra ?? "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s/g, " ").replace(/[^ -~]/g, "").toLowerCase().replace(/[^a-z0-9_\s-]/g, "")
+    .replace(/[-\s]+/g, "-").replace(/^[-_]+|[-_]+$/g, "").slice(0, 40) || "muestra";
+  const lote = typeof archivo.datasetId === "number" && Number.isSafeInteger(archivo.datasetId) && archivo.datasetId > 0
+    ? `lote-${archivo.datasetId}` : "lote-sin-id";
+  const colecta = (archivo.fechaColecta ?? "").trim();
+  const esFecha = /^\d{4}-\d{2}-\d{2}$/.test(colecta) && !Number.isNaN(Date.parse(`${colecta}T00:00:00Z`))
+    && new Date(`${colecta}T00:00:00Z`).toISOString().slice(0, 10) === colecta;
+  const partes = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Lima", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(fechaExportacion);
+  const fecha = (tipo: "year" | "month" | "day") => partes.find((parte) => parte.type === tipo)?.value;
+  return `microplastscan_${codigo}_${lote}_colecta-${esFecha ? colecta : "sin-fecha"}_exportado-${fecha("year")}-${fecha("month")}-${fecha("day")}.csv`;
+}
+
+export async function descargarResultadosCsv(filters: {
+  analisis?: number;
+  muestra?: string;
+  analisisIds?: number[];
+  formato?: "laboratorio" | "casillas" | "cientifico" | "tecnico";
+  /** Metadatos para el nombre descargado; nunca se añaden a los filtros de la consulta. */
+  archivo?: MetadatosArchivoCsv;
+}): Promise<void> {
   const params = new URLSearchParams();
   if (filters.analisis) params.set("analisis", String(filters.analisis));
   if (filters.muestra) params.set("muestra", filters.muestra);
-  if (filters.analisisIds?.length) params.set("analisis_ids", filters.analisisIds.join(","));
+  if (filters.analisisIds?.length) params.set("analisis_ids", [...new Set(filters.analisisIds)].join(","));
   if (filters.formato) params.set("formato", filters.formato);
   const response = await fetchApi(`/resultados/exportar/?${params.toString()}`);
   if (!response.ok) {
@@ -709,7 +739,14 @@ export async function descargarResultadosCsv(filters: { analisis?: number; muest
   const baseNombre = filters.muestra ? `resultados_${filters.muestra}` : filters.analisisIds?.length === 1
     ? `resultados_analisis_${filters.analisisIds[0]}` : "resultados_analisis_seleccionados";
   const sufijo = filters.formato === "casillas" ? "_casillas" : filters.formato === "cientifico" ? "_cientifico" : filters.formato === "tecnico" ? "_tecnico" : "";
-  anchor.download = `${baseNombre}${sufijo}.csv`;
+  // Django decide el nombre definitivo cuando hay varios lotes y devuelve un
+  // nombre genérico. Para versiones anteriores sin esa cabecera, replicamos
+  // localmente la convención de Django con las fechas en America/Lima.
+  const nombreServidor = response.headers.get("Content-Disposition")?.match(/\bfilename="([^"]+)"/i)?.[1];
+  const nombreValido = nombreServidor && /^microplastscan_[a-z0-9_-]+(?:_lote-(?:\d+|sin-id)_colecta-(?:\d{4}-\d{2}-\d{2}|sin-fecha))?_exportado-\d{4}-\d{2}-\d{2}\.csv$/.test(nombreServidor);
+  anchor.download = filters.archivo
+    ? (nombreValido ? nombreServidor : nombreArchivoResultadosCsv(filters.archivo))
+    : `${baseNombre}${sufijo}.csv`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

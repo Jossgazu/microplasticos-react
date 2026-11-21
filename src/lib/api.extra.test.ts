@@ -31,6 +31,7 @@ import {
   listarMuestras,
   listarModelosDisponibles,
   listarUsuarios,
+  nombreArchivoResultadosCsv,
   obtenerAnalisis,
   obtenerDatasetAnalisis,
   obtenerEntrenamiento,
@@ -346,6 +347,51 @@ describe("API: permisos, sesión y archivos privados", () => {
     expect(revokeObjectURL).toHaveBeenCalledTimes(1);
     fetchMock().mockResolvedValueOnce(json({}, { error: "Sin permisos" }, 403));
     await expect(descargarResultadosCsv({ analisis: 18 })).rejects.toMatchObject({ status: 403 });
+  });
+
+  it("descarga el CSV laboratorio con muestra, lote, colecta y fecha de exportación de Perú", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-11-22T02:30:00.000Z")); // En Perú todavía es 21/11.
+    const nombres: string[] = [];
+    anchorClick.mockImplementationOnce(function (this: HTMLAnchorElement) { nombres.push(this.download); });
+    fetchMock().mockResolvedValueOnce(new Response(new Blob(["csv"], { type: "text/csv" }), { status: 200 }));
+
+    await descargarResultadosCsv({
+      analisisIds: [18, 19], formato: "laboratorio",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    });
+
+    expect(requests()[0].url).toContain("analisis_ids=18%2C19&formato=laboratorio");
+    expect(requests()[0].url).not.toContain("codigoMuestra");
+    expect(nombres).toEqual(["microplastscan_qa-18_lote-87_colecta-2026-11-10_exportado-2026-11-21.csv"]);
+  });
+
+  it("crea un nombre seguro cuando faltan la fecha de colecta o el identificador de lote", () => {
+    const fecha = new Date("2026-11-21T15:00:00.000Z");
+    expect(nombreArchivoResultadosCsv({
+      codigoMuestra: "  LD C12 ../\\ ejemplo:á?  ", datasetId: null, fechaColecta: "2026-02-31",
+    }, fecha)).toBe("microplastscan_ld-c12-ejemploa_lote-sin-id_colecta-sin-fecha_exportado-2026-11-21.csv");
+    expect(nombreArchivoResultadosCsv({}, fecha)).toBe(
+      "microplastscan_muestra_lote-sin-id_colecta-sin-fecha_exportado-2026-11-21.csv",
+    );
+    expect(nombreArchivoResultadosCsv({ codigoMuestra: "Q".repeat(50), datasetId: 99 }, fecha)).toContain(
+      `microplastscan_${"q".repeat(40)}_lote-99_`,
+    );
+  });
+
+  it("prioriza el nombre del backend para una selección de múltiples lotes", async () => {
+    const nombres: string[] = [];
+    anchorClick.mockImplementationOnce(function (this: HTMLAnchorElement) { nombres.push(this.download); });
+    fetchMock().mockResolvedValueOnce(new Response("csv", {
+      status: 200,
+      headers: { "Content-Disposition": 'attachment; filename="microplastscan_resultados_exportado-2026-11-21.csv"' },
+    }));
+    await descargarResultadosCsv({
+      analisisIds: [18, 19, 18, 19], formato: "laboratorio",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    });
+    expect(requests()[0].url).toContain("analisis_ids=18%2C19&formato=laboratorio");
+    expect(nombres).toEqual(["microplastscan_resultados_exportado-2026-11-21.csv"]);
   });
 
   it("solicita formato CSV de casillas solo cuando se pide explícitamente", async () => {
