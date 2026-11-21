@@ -112,6 +112,7 @@ function proporcionDentro(particula: Particula, casilla: Casilla): number | null
 
 /** undefined = análisis sin evaluación de casillas; null = detección excluida. */
 function casillaContabilizada(particula: Particula, analisis: Analisis): number | null | undefined {
+  if (analisis.estado_casillas === "ERROR" || analisis.estado_casillas === "NO_CONFIGURADO") return undefined;
   const casillas = (analisis.casillas || []).filter((c) => idCasillaValido(c.id_casilla) && bboxValida(c.bbox_xyxy));
   if (!casillas.length) return analisis.estado_casillas === "SIN_DETECCIONES" ? null : undefined;
 
@@ -370,7 +371,8 @@ export default function ReportePage({
   const casillasImagen = useMemo(() => (Array.isArray(selected?.casillas) ? selected.casillas : [])
     .filter((casilla) => idCasillaValido(casilla.id_casilla) && bboxValida(casilla.bbox_xyxy)), [selected]);
   const idsCasillasImagen = useMemo(() => new Set(casillasImagen.map((casilla) => casilla.id_casilla)), [casillasImagen]);
-  const hayEvaluacionImagen = casillasImagen.length > 0 || selected?.estado_casillas === "SIN_DETECCIONES";
+  const hayEvaluacionImagen = selected?.estado_casillas !== "ERROR" && selected?.estado_casillas !== "NO_CONFIGURADO"
+    && (casillasImagen.length > 0 || selected?.estado_casillas === "SIN_DETECCIONES");
   const particulasContadasEnCasillas = currentParticles.filter((particula) => idCasillaValido(asociacionDe(particula))).length;
   const particulasExcluidas = currentParticles.filter((particula) => asociacionDe(particula) === null).length;
   const particulasSinEvaluar = currentParticles.length - particulasContadasEnCasillas - particulasExcluidas;

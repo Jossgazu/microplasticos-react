@@ -71,6 +71,16 @@ describe("estadísticas científicas del lote (sin inventar ceros ni profundidad
     expect(datos.imagenes[0].casillas).toEqual([]);
   });
 
+  it("si el detector auxiliar falló, sus casillas residuales no acreditan un conteo", () => {
+    const datos = estadisticasDelLote([
+      img(10, [part(1)], { estado_casillas: "ERROR", casillas: [casilla(4)] }),
+    ], assoc(["10-1", 4]));
+    expect(datos.imagenes[0].evaluada).toBe(false);
+    expect(datos.imagenesEvaluadas).toBe(0);
+    expect(datos.deteccionesSinEvaluar).toBe(1);
+    expect(datos.contabilizadas).toHaveLength(0);
+  });
+
   it("no confunde ID persistido YOLO con ordinal de casilla de una imagen", () => {
     const datos = estadisticasDelLote([
       img(2, [part(1)], { casillas: [casilla(97, "Casilla 3"), casilla(85, "Casilla 1")] }),

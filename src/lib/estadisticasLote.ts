@@ -119,7 +119,9 @@ export function estadisticasDelLote(
     const casillasValidas = (analisis.casillas || []).filter((casilla) =>
       Number.isSafeInteger(casilla.id_casilla) && casilla.id_casilla > 0
       && bboxValida(casilla.bbox_xyxy));
-    const evaluada = Boolean(casillasValidas.length) || analisis.estado_casillas === "SIN_DETECCIONES";
+    const estadoInvalido = analisis.estado_casillas === "ERROR" || analisis.estado_casillas === "NO_CONFIGURADO";
+    const evaluada = !estadoInvalido
+      && (Boolean(casillasValidas.length) || analisis.estado_casillas === "SIN_DETECCIONES");
     if (evaluada) imagenesEvaluadas++;
     let fibras = 0;
     let fragmentos = 0;
