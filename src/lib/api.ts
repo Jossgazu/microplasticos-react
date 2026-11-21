@@ -691,7 +691,7 @@ export async function seguirAnalisis(
   throw new ApiError("La consulta del análisis tardó demasiado. Puedes reanudarla sin subir de nuevo la imagen.");
 }
 
-export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[]; formato?: "laboratorio" | "casillas" | "tecnico" }): Promise<void> {
+export async function descargarResultadosCsv(filters: { analisis?: number; muestra?: string; analisisIds?: number[]; formato?: "laboratorio" | "casillas" | "cientifico" | "tecnico" }): Promise<void> {
   const params = new URLSearchParams();
   if (filters.analisis) params.set("analisis", String(filters.analisis));
   if (filters.muestra) params.set("muestra", filters.muestra);
@@ -708,7 +708,8 @@ export async function descargarResultadosCsv(filters: { analisis?: number; muest
   anchor.href = url;
   const baseNombre = filters.muestra ? `resultados_${filters.muestra}` : filters.analisisIds?.length === 1
     ? `resultados_analisis_${filters.analisisIds[0]}` : "resultados_analisis_seleccionados";
-  anchor.download = `${baseNombre}${filters.formato === "casillas" ? "_casillas" : ""}.csv`;
+  const sufijo = filters.formato === "casillas" ? "_casillas" : filters.formato === "cientifico" ? "_cientifico" : filters.formato === "tecnico" ? "_tecnico" : "";
+  anchor.download = `${baseNombre}${sufijo}.csv`;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();

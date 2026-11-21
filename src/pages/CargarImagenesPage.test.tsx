@@ -34,6 +34,12 @@ function setup(id: number | undefined = 77) {
 }
 
 describe("carga y validación de micrografías", () => {
+  it("indica que el paso prepara un lote asociado a una muestra ya guardada", () => {
+    setup();
+    expect(screen.getByText(/crear lote y cargar imágenes/)).toBeTruthy();
+    expect(screen.getByText(/Muestra guardada:/)).toBeTruthy();
+    expect(screen.getByText(/sin volver a registrar su procedencia/)).toBeTruthy();
+  });
   it("rechaza formatos ajenos y exige al menos una imagen", () => {
     const app = setup();
     fireEvent.click(screen.getByRole("button", { name: "Iniciar análisis real" }));
@@ -62,7 +68,7 @@ describe("carga y validación de micrografías", () => {
     expect(screen.getByRole("alert").textContent).toContain("Límite de 20");
     fireEvent.click(screen.getByRole("button", { name: "Iniciar análisis real" }));
     expect(app.onStart).toHaveBeenCalledWith("BLANCO");
-    fireEvent.click(screen.getByRole("button", { name: "Volver a datos" }));
+    fireEvent.click(screen.getByRole("button", { name: "Volver a datos de muestra" }));
     expect(app.onNavigate).toHaveBeenCalledWith("nueva");
   });
 

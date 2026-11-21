@@ -26,8 +26,8 @@ const administrator: Usuario = {
   rol: "ADMINISTRADOR",
 };
 
-const mainLinks = ["Panel", "Nueva muestra", "Historial"];
-const adminLinks = ["Datasets de análisis", "Usuarios", "Modelos YOLO"];
+const mainLinks = ["Inicio", "Registrar muestra", "Consultar resultados"];
+const adminLinks = ["Administrar lotes", "Gestionar usuarios", "Administrar modelos"];
 const onNavigate = vi.fn<(view: AppView) => void>();
 const onLogout = vi.fn<() => void>();
 
@@ -72,6 +72,15 @@ afterEach(() => {
 });
 
 describe("AppShell: navegación y sesión", () => {
+  it("explica en el menú móvil qué hace cada opción sin mostrar gestión al investigador", () => {
+    mount();
+    const nav = within(openMenu());
+    expect(nav.getByRole("button", { name: "Registrar muestra" }).getAttribute("aria-description"))
+      .toBe("Datos y carga de imágenes");
+    expect(nav.getByRole("button", { name: "Consultar resultados" }).getAttribute("aria-description"))
+      .toBe("Lotes, imágenes y reportes");
+    expect(nav.queryByRole("button", { name: "Administrar modelos" })).toBeNull();
+  });
   it("muestra al investigador únicamente las rutas generales, su título e iniciales", () => {
     mount();
     const nav = within(desktopNav());
@@ -99,8 +108,8 @@ describe("AppShell: navegación y sesión", () => {
     expect(nav.getByText("Administración")).toBeTruthy();
     expect(screen.getByText("BS")).toBeTruthy();
     expect(screen.getByText(/Beto Salas · ADMINISTRADOR/)).toBeTruthy();
-    expect(nav.getByRole("button", { name: "Usuarios" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Panel" }).hasAttribute("aria-current")).toBe(false);
+    expect(nav.getByRole("button", { name: "Gestionar usuarios" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Inicio" }).hasAttribute("aria-current")).toBe(false);
   });
 
   it("usa las iniciales de respaldo cuando los nombres del usuario están vacíos", () => {
@@ -112,8 +121,8 @@ describe("AppShell: navegación y sesión", () => {
   it("marca exactamente como página actual la opción activa y la actualiza al cambiar view", () => {
     const { rerender } = mount({ view: "historial" });
     let nav = within(desktopNav());
-    expect(nav.getByRole("button", { name: "Historial" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Nueva muestra" }).hasAttribute("aria-current")).toBe(false);
+    expect(nav.getByRole("button", { name: "Consultar resultados" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Registrar muestra" }).hasAttribute("aria-current")).toBe(false);
 
     rerender(
       <AppShell user={investigator} view="nueva" onNavigate={onNavigate} onLogout={onLogout}>
@@ -121,14 +130,14 @@ describe("AppShell: navegación y sesión", () => {
       </AppShell>,
     );
     nav = within(desktopNav());
-    expect(nav.getByRole("button", { name: "Nueva muestra" }).getAttribute("aria-current")).toBe("page");
-    expect(nav.getByRole("button", { name: "Historial" }).hasAttribute("aria-current")).toBe(false);
+    expect(nav.getByRole("button", { name: "Registrar muestra" }).getAttribute("aria-current")).toBe("page");
+    expect(nav.getByRole("button", { name: "Consultar resultados" }).hasAttribute("aria-current")).toBe(false);
   });
 
   it("al pulsar una ruta del panel pasa la clave correspondiente al callback", () => {
     mount();
-    fireEvent.click(within(desktopNav()).getByRole("button", { name: "Nueva muestra" }));
-    fireEvent.click(within(desktopNav()).getByRole("button", { name: "Historial" }));
+    fireEvent.click(within(desktopNav()).getByRole("button", { name: "Registrar muestra" }));
+    fireEvent.click(within(desktopNav()).getByRole("button", { name: "Consultar resultados" }));
     expect(onNavigate.mock.calls).toEqual([["nueva"], ["historial"]]);
     expect(onLogout).not.toHaveBeenCalled();
   });
@@ -137,7 +146,7 @@ describe("AppShell: navegación y sesión", () => {
     mount();
     expect(screen.getAllByRole("navigation", { name: "Navegación del sistema" })).toHaveLength(1);
     openMenu();
-    expect(within(mobileNav()).getByRole("button", { name: "Panel" })).toBeTruthy();
+    expect(within(mobileNav()).getByRole("button", { name: "Inicio" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cerrar menú" }));
     expect(screen.getByRole("button", { name: "Abrir menú" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.getAllByRole("navigation", { name: "Navegación del sistema" })).toHaveLength(1);
@@ -168,7 +177,7 @@ describe("AppShell: navegación y sesión", () => {
   it("la navegación móvil notifica la ruta y cierra el menú", () => {
     mount();
     const mobile = openMenu();
-    fireEvent.click(within(mobile).getByRole("button", { name: "Historial" }));
+    fireEvent.click(within(mobile).getByRole("button", { name: "Consultar resultados" }));
     expect(onNavigate).toHaveBeenCalledExactlyOnceWith("historial");
     expect(screen.getByRole("button", { name: "Abrir menú" })).toBeTruthy();
     expect(screen.getAllByRole("navigation", { name: "Navegación del sistema" })).toHaveLength(1);

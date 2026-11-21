@@ -17,6 +17,8 @@ vi.mock("../lib/api", async (importOriginal) => ({
 vi.mock("../components/ReportCharts", () => ({
   Dispersion: () => <div data-testid="dispersion">Gráfico de dispersión</div>,
   Histograma: ({ label }: { label: string }) => <div data-testid="histograma">{label}</div>,
+  PastelColores: ({ data, total }: { data: { clase: string; cantidad: number }[]; total: number }) =>
+    <div data-testid="pastel-colores">Pastel: {total} partículas · {data.map((item) => `${item.clase}=${item.cantidad}`).join(", ")}</div>,
 }));
 vi.mock("../components/ImagenProtegida", () => ({
   default: ({ src, alt, onLoad, onError }: {
@@ -68,6 +70,11 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+function confirmarCsv() {
+  expect(screen.getByRole("dialog", { name: "Confirmar exportación CSV" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Confirmar exportación" }));
+}
+
 describe("reporte de análisis y exportación CP-08", () => {
   it("informa falta de selección sin llamar a la API", async () => {
     render(<ReportePage analysisIds={[]} />);
@@ -90,6 +97,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(obtenerDataset).toHaveBeenCalledExactlyOnceWith(87, false);
     expect(obtener.mock.calls.map(([id]) => id)).toEqual([110, 111]);
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    confirmarCsv();
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
     await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
@@ -347,6 +355,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
     expect(screen.getByRole("note").textContent).toContain("1 partícula contabilizada en casillas");
     expect(screen.getByText("Partículas contabilizadas").parentElement?.textContent).toMatch(/1.*2 detecciones registradas/);
+    expect(screen.getByTestId("pastel-colores").textContent).toContain("Pastel: 1 partículas");
     expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
     expect(within(tabla).queryByRole("button", { name: "#6" })).toBeNull();
     expect(screen.getByText(/de 1 partícula contabilizada de la imagen 1\/1/)).toBeTruthy();
@@ -458,6 +467,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110, 111]} />);
     await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    confirmarCsv();
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111] }));
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
     await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
@@ -476,8 +486,10 @@ describe("reporte de análisis y exportación CP-08", () => {
     const extendido = screen.getByRole("button", { name: "CSV con casillas" });
     expect(extendido.hasAttribute("disabled")).toBe(false);
     fireEvent.click(extendido);
+    confirmarCsv();
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110], formato: "casillas" }));
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    confirmarCsv();
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110] }));
   });
 
@@ -539,6 +551,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo descargar el PDF."));
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    confirmarCsv();
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110] }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
   });
@@ -640,5 +653,87 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByLabelText("Contorno de segmentación seleccionado")).toBeTruthy();
     expect(screen.getByText(/Ver coordenadas de segmentación \(4 vértices/)).toBeTruthy();
     expect(screen.getByText(/\[\[10,20\],\[45,20\]/)).toBeTruthy();
+  });
+
+  it("navega con botones anterior/siguiente, deshabilita extremos y sincroniza tabla sin cambiar distribución del lote", async () => {
+    obtener.mockImplementation(async (id: number) => id === 111
+      ? analysis(id, [{ ...baseParticle, id_particula: 28, clase_n3: "ROJO", clase_n4: "FRAGMENTO" }])
+      : analysis(id));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    const anterior = screen.getByRole("button", { name: /Imagen anterior/ });
+    const siguiente = screen.getByRole("button", { name: /Imagen siguiente/ });
+    expect(anterior.hasAttribute("disabled")).toBe(true);
+    expect(siguiente.hasAttribute("disabled")).toBe(false);
+    const pastel = screen.getByTestId("pastel-colores").textContent;
+    expect(pastel).toContain("Pastel: 2 partículas");
+    expect(pastel).toContain("AZUL=1");
+    expect(pastel).toContain("ROJO=1");
+    fireEvent.click(siguiente);
+    expect(within(tabla).getByRole("button", { name: "#28" })).toBeTruthy();
+    expect(within(tabla).queryByRole("button", { name: "#5" })).toBeNull();
+    expect(siguiente.hasAttribute("disabled")).toBe(true);
+    expect(anterior.hasAttribute("disabled")).toBe(false);
+    expect(screen.getByTestId("pastel-colores").textContent).toBe(pastel);
+    fireEvent.click(anterior);
+    expect(within(tabla).getByRole("button", { name: "#5" })).toBeTruthy();
+    expect(anterior.hasAttribute("disabled")).toBe(true);
+  });
+
+  it("separa casilla YOLO del cuadrante físico verificado e informa mediciones calibradas sin estimar volumen", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, [{ ...baseParticle, id_casilla: 4, escala_um_por_pixel: "2.0" }]),
+      nombre_archivo_original: "LC C10.jpg", estado_casillas: "COMPLETADO",
+      casillas: [{ id_casilla: 4, etiqueta: "Casilla 1", bbox_xyxy: [0, 0, 100, 100], confianza: 0.91, cantidad_particulas: 1 }],
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("LC · C10")).toBeTruthy();
+    const resumen = screen.getByRole("region", { name: "Tabla de conteos por casilla YOLO" });
+    expect(within(resumen).getByRole("row", { name: /YOLO #4/ }).textContent).toContain("Casilla 1");
+    expect(within(resumen).getByRole("row", { name: /YOLO #4/ }).textContent).toContain("1");
+    fireEvent.click(screen.getByRole("button", { name: "#5" }));
+    expect(screen.getByText(/Longitud × ancho de caja:/).parentElement?.textContent).toContain("110");
+    expect(screen.getByText(/Diámetro circular equivalente 2D \(máscara\):/).parentElement?.textContent)
+      .toContain("No determinado (requiere máscara y escala)");
+    expect(screen.getByText(/Diámetro 2D equivalente calculado a partir del área de máscara/)).toBeTruthy();
+    expect(screen.queryByText(/Volumen calculado:/)).toBeNull();
+  });
+
+  it("solo calcula diámetro equivalente 2D desde área de máscara y escala registradas", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110, [{ ...baseParticle, area_um2: "314.15927", escala_um_por_pixel: "0.5",
+        segmentacion_xy: [[10, 20], [45, 20], [45, 75], [10, 75]] }]),
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "#5" }));
+    expect(screen.getByText(/Diámetro circular equivalente 2D \(máscara\):/).parentElement?.textContent)
+      .toContain("20 µm");
+  });
+
+  it("solo reconoce cuadrantes físicos al inicio de nombres que cumplen el patrón de laboratorio", async () => {
+    obtener.mockResolvedValue({
+      ...analysis(110), nombre_archivo_original: "micrografia_LC_C10.png",
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("No verificable")).toBeTruthy();
+    expect(screen.getByText(/no se asignan códigos físicos a las casillas/)).toBeTruthy();
+  });
+
+  it("confirma la exportación científica de todas las imágenes y permite cancelar sin descargar", async () => {
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }));
+    fireEvent.click(screen.getByRole("button", { name: "CSV científico" }));
+    expect(screen.getByRole("dialog").textContent).toContain("TODAS las 2 imágenes");
+    expect(exportar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+    expect(exportar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "CSV científico" }));
+    confirmarCsv();
+    await waitFor(() => expect(exportar).toHaveBeenCalledWith({ analisisIds: [110, 111], formato: "cientifico" }));
   });
 });
