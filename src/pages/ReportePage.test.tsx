@@ -293,9 +293,9 @@ describe("reporte de análisis y exportación CP-08", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
     expect(screen.getByTestId("capa-casillas").querySelectorAll("rect")).toHaveLength(2);
-    expect(screen.getByTestId("capa-particulas").querySelectorAll("rect")).toHaveLength(1);
+    expect(screen.getByTestId("capa-particulas").querySelectorAll('rect[data-overlay="bbox"]')).toHaveLength(1);
     fireEvent.click(screen.getByLabelText("Mostrar 1 detección excluida para revisión"));
-    expect(screen.getByTestId("capa-particulas").querySelectorAll("rect")).toHaveLength(2);
+    expect(screen.getByTestId("capa-particulas").querySelectorAll('rect[data-overlay="bbox"]')).toHaveLength(2);
     fireEvent.click(screen.getByLabelText("Mostrar casillas (2)"));
     expect(screen.queryByTestId("capa-casillas")).toBeNull();
     expect(screen.getByTestId("capa-particulas")).toBeTruthy();
@@ -687,6 +687,94 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByLabelText("Contorno de segmentación seleccionado")).toBeTruthy();
     expect(screen.getByText(/Ver coordenadas de segmentación \(4 vértices/)).toBeTruthy();
     expect(screen.getByText(/\[\[10,20\],\[45,20\]/)).toBeTruthy();
+  });
+
+  it("superpone confianza porcentual sobre cada box sin inventar una máscara detect-only", async () => {
+    obtener.mockResolvedValue(analysis(110, [
+      { ...baseParticle, confianza_n4: "0.946" },
+      { ...baseParticle, id_particula: 6, clase_n4: "FRAGMENTO",
+        confianza_n4: "0.872", bbox_xyxy: [60, 30, 90, 65] },
+    ]));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    const overlay = screen.getByTestId("capa-particulas");
+    expect(within(overlay).getByTestId("etiqueta-confianza-5").textContent).toMatch(/Fibra.*94[.,]6\s*%/);
+    expect(within(overlay).getByTestId("etiqueta-confianza-6").textContent).toMatch(/Fragmento.*87[.,]2\s*%/);
+    expect(screen.getByLabelText("Máscaras reales (0)").hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByTestId("mascara-particula-5")).toBeNull();
+    expect(screen.getByText(/Segmentación no disponible en esta imagen/)).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Mostrar confianza (%)"));
+    expect(screen.queryByTestId("etiqueta-confianza-5")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Mostrar confianza (%)"));
+    expect(screen.getByTestId("etiqueta-confianza-5")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Confianza mínima visible"), { target: { value: "90" } });
+    expect(screen.getByTestId("etiqueta-confianza-5")).toBeTruthy();
+    expect(screen.queryByTestId("etiqueta-confianza-6")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" }))
+      .getByRole("button", { name: "#6" })).toBeTruthy();
+  });
+
+  it("dibuja únicamente máscaras polygonales reales de todas las partículas y permite ocultarlas", async () => {
+    obtener.mockResolvedValue(analysis(110, [
+      { ...baseParticle, confianza_n4: "0.935",
+        segmentacion_xy: [[10, 20], [45, 20], [30, 75]] },
+      { ...baseParticle, id_particula: 6, clase_n4: "FRAGMENTO",
+        confianza_n4: "0.812", bbox_xyxy: [60, 30, 90, 65],
+        segmentacion_xy: [[60, 30], [90, 30], [80, 65]] },
+      { ...baseParticle, id_particula: 7, bbox_xyxy: [100, 30, 130, 65],
+        segmentacion_xy: [[100, 30], [101, 30], [102, 30]] }, // área cero, no es máscara
+    ]));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    expect(screen.getByLabelText("Máscaras reales (2)")).toBeTruthy();
+    expect(screen.getByTestId("mascara-particula-5").getAttribute("points")).toBe("10,20 45,20 30,75");
+    expect(screen.getByTestId("mascara-particula-6").getAttribute("fill-opacity")).toBe("0.30");
+    expect(screen.queryByTestId("mascara-particula-7")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Máscaras reales (2)"));
+    expect(screen.queryByTestId("mascara-particula-5")).toBeNull();
+    expect(screen.getByTestId("etiqueta-confianza-5")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Máscaras reales (2)"));
+    fireEvent.click(screen.getByRole("button", { name: "#5" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    expect(screen.getByLabelText("Contorno de segmentación seleccionado")).toBeTruthy();
+    expect(screen.getByTestId("mascara-particula-5")).toBeTruthy();
+  });
+
+  it("distribuye etiquetas de cajas cercanas sin superponer sus fondos", async () => {
+    obtener.mockResolvedValue(analysis(110, [
+      { ...baseParticle, bbox_xyxy: [390, 420, 412, 470], confianza_n4: "0.94" },
+      { ...baseParticle, id_particula: 6, bbox_xyxy: [405, 420, 430, 475], confianza_n4: "0.87" },
+    ]));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    const rect = (id: number) => {
+      const fondo = screen.getByTestId(`etiqueta-confianza-${id}`).querySelector("rect")!;
+      return ["x", "y", "width", "height"].map((prop) => Number(fondo.getAttribute(prop)));
+    };
+    const [ax, ay, aw, ah] = rect(5);
+    const [bx, by, bw, bh] = rect(6);
+    expect(ax + aw <= bx || bx + bw <= ax || ay + ah <= by || by + bh <= ay).toBe(true);
+  });
+
+  it("permite seleccionar cajas del visor con clic o teclado y resalta su fila", async () => {
+    obtener.mockResolvedValue(analysis(110, [
+      baseParticle,
+      { ...baseParticle, id_particula: 6, bbox_xyxy: [60, 30, 90, 65] },
+    ]));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    fireEvent.click(screen.getByRole("button", { name: "Seleccionar partícula #5 en la imagen" }));
+    expect(screen.getByText(/Selección: #5/)).toBeTruthy();
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    expect(within(tabla).getByRole("row", { selected: true }).textContent).toContain("#5");
+    fireEvent.keyDown(screen.getByRole("button", { name: "Seleccionar partícula #6 en la imagen" }),
+      { key: "Enter" });
+    expect(screen.getByText(/Selección: #6/)).toBeTruthy();
+    expect(within(tabla).getByRole("row", { selected: true }).textContent).toContain("#6");
   });
 
   it("navega con botones anterior/siguiente, deshabilita extremos y sincroniza tabla sin cambiar distribución del lote", async () => {

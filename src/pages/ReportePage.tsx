@@ -14,12 +14,83 @@ import { estadisticasDelLote } from "../lib/estadisticasLote";
 const PAGE_SIZE = 20;
 const EMPTY_ANALYSIS_IDS: number[] = [];
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
+const porcentaje = new Intl.NumberFormat("es-PE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
 const SIN_CASILLA = "SIN_CASILLA";
 
 function bboxValida(bbox?: number[] | null): bbox is [number, number, number, number] {
   return Boolean(bbox && bbox.length === 4 && bbox.every(Number.isFinite) &&
     bbox[2] > bbox[0] && bbox[3] > bbox[1]);
+}
+
+/** Un modelo detect-only no devuelve polígonos: jamás reemplazar la máscara por su bbox. */
+function mascaraValida(mascara?: number[][] | null): mascara is [number, number][] {
+  return Boolean(mascara && mascara.length >= 3 &&
+    mascara.every((p) => p.length === 2 && p.every(Number.isFinite)) &&
+    areaPoligono(mascara!) > 0);
+}
+
+function confianzaPorcentaje(particula: Particula): number | null {
+  const valor = numeroValido(particula.confianza_n4);
+  return valor !== null && valor >= 0 && valor <= 1 ? valor * 100 : null;
+}
+
+type PosicionEtiqueta = { x: number; y: number; ancho: number; alto: number; fuente: number };
+
+/** Reparte las etiquetas en el plano, dando prioridad a la detección seleccionada. */
+function distribuirEtiquetas(particulas: Particula[], ancho: number, alto: number, seleccionada: number | null) {
+  const posiciones = new Map<number, PosicionEtiqueta>();
+  const ocupadas: PosicionEtiqueta[] = [];
+  const orden = [...particulas].sort((a, b) =>
+    Number(b.id_particula === seleccionada) - Number(a.id_particula === seleccionada) ||
+    (a.bbox_xyxy?.[1] ?? 0) - (b.bbox_xyxy?.[1] ?? 0) || a.id_particula - b.id_particula);
+  for (const particula of orden) {
+    const bbox = particula.bbox_xyxy;
+    if (!bboxValida(bbox)) continue;
+    const confianza = confianzaPorcentaje(particula);
+    const texto = `#${particula.id_particula} · ${titleCase(particula.clase_n4)} · ${confianza === null ? "—" : porcentaje.format(confianza) + " %"}`;
+    const fuente = Math.max(13, ancho / 66);
+    const altura = fuente * 1.6;
+    const anchura = Math.min(ancho, fuente * (texto.length * 0.57 + 1.1));
+    const limitarX = (x: number) => Math.max(0, Math.min(x, ancho - anchura));
+    const limitarY = (y: number) => Math.max(0, Math.min(y, alto - altura));
+    const xs = [bbox[0], bbox[2] + 3, bbox[0] - anchura - 3].map(limitarX);
+    const ys = [bbox[1] - altura - 2, bbox[3] + 2, bbox[1] + 2,
+      bbox[1] - altura * 2 - 5, bbox[3] + altura + 5,
+      bbox[1] - altura * 3 - 8, bbox[3] + altura * 2 + 8].map(limitarY);
+    let posicion: PosicionEtiqueta | undefined;
+    for (const y of ys) {
+      for (const x of xs) {
+        const propuesta = { x, y, ancho: anchura, alto: altura, fuente };
+        const choca = ocupadas.some((e) => x < e.x + e.ancho + 2 &&
+          x + anchura + 2 > e.x && y < e.y + e.alto + 2 && y + altura + 2 > e.y);
+        if (!choca) { posicion = propuesta; break; }
+      }
+      if (posicion) break;
+    }
+    posicion ??= { x: xs[0], y: ys[0], ancho: anchura, alto: altura, fuente };
+    posiciones.set(particula.id_particula, posicion);
+    ocupadas.push(posicion);
+  }
+  return posiciones;
+}
+
+/** Etiqueta en coordenadas de la micrografía; no se sale de sus límites. */
+function EtiquetaConfianza({
+  particula, posicion, seleccionada = false,
+}: { particula: Particula; posicion?: PosicionEtiqueta; seleccionada?: boolean }) {
+  const bbox = particula.bbox_xyxy;
+  if (!bboxValida(bbox) || !posicion) return null;
+  const confianza = confianzaPorcentaje(particula);
+  const texto = `#${particula.id_particula} · ${titleCase(particula.clase_n4)} · ${confianza === null ? "—" : porcentaje.format(confianza) + " %"}`;
+  const { x, y, ancho: anchoEtiqueta, alto: altoEtiqueta, fuente } = posicion;
+  return <g data-testid={`etiqueta-confianza-${particula.id_particula}`}>
+    <title>{`Partícula #${particula.id_particula}: ${titleCase(particula.clase_n4)}, confianza ${confianza === null ? "no registrada" : porcentaje.format(confianza) + " %"}`}</title>
+    <rect x={x} y={y} width={anchoEtiqueta} height={altoEtiqueta} rx={Math.max(2, fuente / 5)}
+      fill={seleccionada ? "#ffcf68" : "#f0bf5d"} stroke="#202922" strokeWidth={Math.max(1, fuente / 9)} />
+    <text x={x + fuente * 0.48} y={y + altoEtiqueta * 0.71} fontSize={fuente}
+      fill="#182521" fontWeight="bold">{texto}</text>
+  </g>;
 }
 
 function idCasillaValido(id?: number | null): id is number {
@@ -272,6 +343,9 @@ export default function ReportePage({
   const [casillaFiltro, setCasillaFiltro] = useState("TODAS");
   const [mostrarCasillas, setMostrarCasillas] = useState(true);
   const [mostrarParticulas, setMostrarParticulas] = useState(true);
+  const [mostrarMascaras, setMostrarMascaras] = useState(true);
+  const [mostrarConfianza, setMostrarConfianza] = useState(true);
+  const [confianzaMinima, setConfianzaMinima] = useState(0);
   const [soloRevision, setSoloRevision] = useState(false);
   const [mostrarExcluidas, setMostrarExcluidas] = useState(false);
   const cacheImagenes = useMemo(() => new CacheImagenesPrivadas(), []);
@@ -296,6 +370,9 @@ export default function ReportePage({
     setCasillaFiltro("TODAS");
     setMostrarCasillas(true);
     setMostrarParticulas(true);
+    setMostrarMascaras(true);
+    setMostrarConfianza(true);
+    setConfianzaMinima(0);
     setSoloRevision(false);
     setMostrarExcluidas(false);
     setErroresImagen({});
@@ -372,6 +449,18 @@ export default function ReportePage({
   const idsCasillasImagen = useMemo(() => new Set(casillasImagen.map((casilla) => casilla.id_casilla)), [casillasImagen]);
   const hayEvaluacionImagen = selected?.estado_casillas !== "ERROR" && selected?.estado_casillas !== "NO_CONFIGURADO"
     && (casillasImagen.length > 0 || selected?.estado_casillas === "SIN_DETECCIONES");
+  const mascarasDisponibles = selected?.particulas.filter((p) => mascaraValida(p.segmentacion_xy)).length ?? 0;
+  // Estos controles afectan únicamente al overlay, nunca al CSV, al conteo o a la tabla.
+  const particulasVisor = selected?.particulas.filter((p) => {
+    if (!bboxValida(p.bbox_xyxy)) return false;
+    const asociacion = asignaciones.get(`${selected.id_analisis}-${p.id_particula}`);
+    if (hayEvaluacionImagen && !mostrarExcluidas && !idCasillaValido(asociacion)) return false;
+    const confianza = confianzaPorcentaje(p);
+    return confianzaMinima === 0 || (confianza !== null && confianza + 1e-8 >= confianzaMinima);
+  }) ?? [];
+  const posicionesEtiqueta = tamanoImagen && mostrarConfianza
+    ? distribuirEtiquetas(particulasVisor, tamanoImagen.ancho, tamanoImagen.alto, selectedParticle)
+    : new Map<number, PosicionEtiqueta>();
   const particulasContadasEnCasillas = currentParticles.filter((particula) => idCasillaValido(asociacionDe(particula))).length;
   const particulasExcluidas = currentParticles.filter((particula) => asociacionDe(particula) === null).length;
   const particulasSinEvaluar = currentParticles.length - particulasContadasEnCasillas - particulasExcluidas;
@@ -405,9 +494,7 @@ export default function ReportePage({
   const bbox = marcada?.bbox_xyxy;
   const bboxSeleccionadaValida = bboxValida(bbox);
   const poligono = marcada?.segmentacion_xy;
-  const poligonoValido = Boolean(poligono && poligono.length >= 3 && poligono.every(
-    (p) => p.length === 2 && p.every((v) => Number.isFinite(v)),
-  ));
+  const poligonoValido = mascaraValida(poligono);
 
   async function exportarCsv() {
     if (exporting) return;
@@ -464,6 +551,17 @@ export default function ReportePage({
     setModoImagen("original");
     setTamanoImagen(null);
     document.getElementById("visor-detecciones")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  function seleccionarParticulaDelVisor(particula: Particula) {
+    setSelectedParticle(particula.id_particula);
+    setTipo("TODAS");
+    setCasillaFiltro("TODAS");
+    setSoloRevision(false);
+    const filasVisibles = currentParticles.filter((p) =>
+      !hayEvaluacionImagen || mostrarExcluidas || idCasillaValido(asociacionDe(p)));
+    const posicion = filasVisibles.findIndex((p) => p.id_particula === particula.id_particula);
+    setPage(Math.floor(Math.max(0, posicion) / PAGE_SIZE));
   }
 
   if (loading) return <div role="status" className="border-y-2 border-[var(--ink)] px-6 py-10">
@@ -579,8 +677,35 @@ export default function ReportePage({
                 ? `Mostrar ${contar(particulasContadasEnCasillas, "partícula contabilizada", "partículas contabilizadas")}`
                 : `Mostrar detecciones (${selected.particulas.length})`}
             </label>
-            <span className="text-[11px] text-[var(--ink-soft)]">Casillas en verde · partículas en ámbar. Capas sobre la imagen original o anotada.</span>
+            <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]"
+                checked={mostrarMascaras && mascarasDisponibles > 0}
+                onChange={(event) => setMostrarMascaras(event.target.checked)}
+                disabled={!mascarasDisponibles || !mostrarParticulas} />
+              Máscaras reales ({mascarasDisponibles})
+            </label>
+            <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
+              <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]"
+                checked={mostrarConfianza} onChange={(event) => setMostrarConfianza(event.target.checked)}
+                disabled={!selected.particulas.length || !mostrarParticulas} />
+              Mostrar confianza (%)
+            </label>
+            <label className="inline-flex min-h-9 items-center gap-2">
+              <span>Confianza mínima visible</span>
+              <input type="range" min="0" max="100" step="5" aria-label="Confianza mínima visible"
+                value={confianzaMinima} onChange={(event) => setConfianzaMinima(Number(event.target.value))}
+                disabled={!selected.particulas.length || !mostrarParticulas}
+                className="w-24 accent-[var(--petrol)]" />
+              <output className="w-9 text-right font-semibold tabular-nums">{confianzaMinima} %</output>
+            </label>
+            <span className="text-[11px] text-[var(--ink-soft)]">
+              Casillas en verde · cajas y máscaras verificadas en ámbar. Los controles solo afectan la imagen, no la tabla ni los resultados exportados.
+            </span>
           </div>
+          {Boolean(selected.particulas.length) && mascarasDisponibles === 0 && <p
+            className="border-b border-[var(--line)] bg-[var(--paper-soft)] px-4 py-2 text-xs text-[var(--ink-soft)] sm:px-6">
+            Segmentación no disponible en esta imagen: el modelo de boxes devuelve cajas, no máscaras reales. Se muestran las cajas y sus porcentajes de confianza.
+          </p>}
           <div className="grid lg:grid-cols-[minmax(0,1fr)_290px]">
             <figure className="min-w-0 bg-[#182521]">
               <div className={zoom
@@ -628,37 +753,61 @@ export default function ReportePage({
                   })}
                 </svg>
               )}
-              {mostrarParticulas && tamanoImagen && selected.particulas.length > 0 && (
+              {mostrarParticulas && tamanoImagen && particulasVisor.length > 0 && (
                 <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
                   className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Partículas detectadas" data-testid="capa-particulas">
-                  {selected.particulas.map((particula) => {
+                  {particulasVisor.map((particula) => {
                     const coordenadas = particula.bbox_xyxy;
                     if (!bboxValida(coordenadas) || particula.id_particula === selectedParticle) return null;
                     const asociacion = asignaciones.get(`${selected.id_analisis}-${particula.id_particula}`);
-                    if (hayEvaluacionImagen && !mostrarExcluidas && !idCasillaValido(asociacion)) return null;
                     const destacada = casillaFiltro === "TODAS" || (casillaFiltro === SIN_CASILLA
                       ? asociacion === null : asociacion === Number(casillaFiltro));
-                    return <rect key={particula.id_particula} x={coordenadas[0]} y={coordenadas[1]}
-                      width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
-                      stroke={asociacion === null ? "#b7b9b9" : "#f0bf5d"}
-                      strokeDasharray={asociacion === null ? "6 4" : undefined}
-                      strokeWidth={Math.max(1.5, tamanoImagen.ancho / 700)}
-                      strokeOpacity={destacada ? 0.95 : 0.2} fill="none" />;
+                    return <g key={particula.id_particula} opacity={destacada ? 1 : 0.25}
+                      role="button" tabIndex={0}
+                      aria-label={`Seleccionar partícula #${particula.id_particula} en la imagen`}
+                      className="pointer-events-auto cursor-pointer focus:outline-2 focus:outline-offset-2 focus:outline-[#ffcf68]"
+                      onClick={() => seleccionarParticulaDelVisor(particula)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          seleccionarParticulaDelVisor(particula);
+                        }
+                      }}>
+                      <title>{`Partícula #${particula.id_particula} · ${titleCase(particula.clase_n4)} · ${confianzaPorcentaje(particula) === null ? "Confianza no registrada" : porcentaje.format(confianzaPorcentaje(particula)!) + " %"}`}</title>
+                      <rect x={coordenadas[0]} y={coordenadas[1]}
+                        width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
+                        fill="transparent" stroke="none" pointerEvents="all" />
+                      {mostrarMascaras && mascaraValida(particula.segmentacion_xy) &&
+                        <polygon data-testid={`mascara-particula-${particula.id_particula}`}
+                          points={particula.segmentacion_xy!.map((p) => p.join(",")).join(" ")}
+                          stroke="#e9a51c" strokeWidth={Math.max(1, tamanoImagen.ancho / 700)}
+                          fill="#e9a51c" fillOpacity="0.30" strokeLinejoin="round" />}
+                      <rect data-overlay="bbox" x={coordenadas[0]} y={coordenadas[1]}
+                        width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
+                        stroke={asociacion === null ? "#b7b9b9" : "#f0bf5d"}
+                        strokeDasharray={asociacion === null ? "6 4" : undefined}
+                        strokeWidth={Math.max(1.5, tamanoImagen.ancho / 700)}
+                        fill="none" />
+                      {mostrarConfianza && <EtiquetaConfianza particula={particula}
+                        posicion={posicionesEtiqueta.get(particula.id_particula)} />}
+                    </g>;
                   })}
                 </svg>
               )}
-              {mostrarParticulas && poligonoValido && tamanoImagen ? (
+              {mostrarParticulas && bboxSeleccionadaValida && tamanoImagen &&
+                particulasVisor.some((particula) => particula.id_particula === selectedParticle) && (
                 <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
-                  className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Contorno de segmentación seleccionado">
-                  <polygon points={poligono!.map((p) => p.join(",")).join(" ")}
-                    stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)}
-                    strokeLinejoin="round" fill="#e9a51c" fillOpacity="0.20" />
-                </svg>
-              ) : mostrarParticulas && bboxSeleccionadaValida && tamanoImagen && (
-                <svg viewBox={"0 0 " + tamanoImagen.ancho + " " + tamanoImagen.alto} preserveAspectRatio="none"
-                  className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Detección seleccionada">
-                  <rect x={bbox[0]} y={bbox[1]} width={bbox[2] - bbox[0]} height={bbox[3] - bbox[1]}
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                  aria-label={poligonoValido && mostrarMascaras ? "Contorno de segmentación seleccionado" : "Detección seleccionada"}>
+                  {mostrarMascaras && poligonoValido &&
+                    <polygon data-testid={`mascara-particula-${marcada!.id_particula}`}
+                      points={poligono!.map((p) => p.join(",")).join(" ")}
+                      stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)}
+                      strokeLinejoin="round" fill="#e9a51c" fillOpacity="0.30" />}
+                  <rect data-overlay="bbox" x={bbox[0]} y={bbox[1]} width={bbox[2] - bbox[0]} height={bbox[3] - bbox[1]}
                     stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)} fill="none" />
+                  {mostrarConfianza && <EtiquetaConfianza particula={marcada!}
+                    posicion={posicionesEtiqueta.get(marcada!.id_particula)} seleccionada />}
                 </svg>
               )}
             </div>
@@ -740,7 +889,7 @@ export default function ReportePage({
               {erroresSeleccion?.original && !anotadaDisponible && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-xs leading-relaxed text-[var(--coral)]">Tampoco fue posible cargar la imagen original. Comprueba el almacenamiento de archivos del servidor.</p>}
               {marcada && <div className="mt-5 space-y-3 border-t border-[var(--line-strong)] pt-4 text-sm">
                 <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Partícula seleccionada</p>
-                <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {numeroValido(marcada.confianza_n4)?.toFixed(2) ?? "—"}{!bboxSeleccionadaValida ? " · Sin coordenadas guardadas" : ""}</p>
+                <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {confianzaPorcentaje(marcada) === null ? "—" : `${porcentaje.format(confianzaPorcentaje(marcada)!)} %`}{!bboxSeleccionadaValida ? " · Sin coordenadas guardadas" : ""}</p>
                 <p className="text-xs text-[var(--ink-soft)]">Casilla: {(() => {
                   const id = asignaciones.get(`${selected.id_analisis}-${marcada.id_particula}`);
                   return idCasillaValido(id) && idsCasillasImagen.has(id)
@@ -870,7 +1019,10 @@ export default function ReportePage({
             <tbody>
               {!rows.length && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-[var(--ink-soft)]">Sin detecciones para estos filtros.</td></tr>}
               {rows.map((particle) => <tr key={particle.id_analisis + "-" + particle.id_particula}
-                className="border-b border-[var(--line)]/60 last:border-0 even:bg-[var(--paper-soft)]/50 hover:bg-[var(--paper-soft)]">
+                aria-selected={particle.id_particula === selectedParticle}
+                className={particle.id_particula === selectedParticle
+                  ? "border-b border-[var(--line)] bg-amber-100 font-semibold text-[var(--ink)]"
+                  : "border-b border-[var(--line)]/60 last:border-0 even:bg-[var(--paper-soft)]/50 hover:bg-[var(--paper-soft)]"}>
                 <td className="px-4 py-4"><button type="button" className="min-h-8 border-b border-[var(--petrol)] font-mono-sci text-xs font-semibold text-[var(--petrol)] hover:border-[var(--ink)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button>
                   {hayEvaluacionImagen && !idCasillaValido(asociacionDe(particle)) && <span className="block text-[10px] text-[var(--ink-soft)]">{asociacionDe(particle) === null ? "Excluida del conteo" : "Sin evaluación"}</span>}
                 </td>
