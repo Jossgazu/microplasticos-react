@@ -444,6 +444,8 @@ export default function ReportePage({
   const currentParticles = useMemo(() => particles.filter((item) =>
     item.id_analisis === selected?.id_analisis
   ), [particles, selected?.id_analisis]);
+  const seleccionadasImagen = currentParticles.filter((item) =>
+    seleccionExportacion.has(claveExportacion(item.id_analisis, item.id_particula))).length;
   const modelos = [...new Set(details.map((item) => item.modelo_version).filter(Boolean))];
   const modelosCasillas = [...new Set(details.map((item) => item.modelo_casillas_version).filter((value): value is string => Boolean(value)))];
   const estadosCasillas = [...new Set(details.map((item) => item.estado_casillas).filter((value): value is string => Boolean(value)))];
@@ -524,6 +526,19 @@ export default function ReportePage({
     setSeleccionExportacion((anteriores) => {
       const siguientes = new Set(anteriores);
       for (const particula of filtradas) {
+        const clave = claveExportacion(particula.id_analisis, particula.id_particula);
+        if (incluir) siguientes.add(clave);
+        else siguientes.delete(clave);
+      }
+      return siguientes;
+    });
+  }
+
+  /** Acceso directo desde el visor; no depende de los filtros de la tabla. */
+  function marcarImagenActual(incluir: boolean) {
+    setSeleccionExportacion((anteriores) => {
+      const siguientes = new Set(anteriores);
+      for (const particula of currentParticles) {
         const clave = claveExportacion(particula.id_analisis, particula.id_particula);
         if (incluir) siguientes.add(clave);
         else siguientes.delete(clave);
@@ -653,7 +668,7 @@ export default function ReportePage({
           <div className="flex flex-wrap items-end gap-2 lg:justify-end" aria-label="Exportaciones del informe">
             <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting) || idsSeleccionadosExportacion.length === 0} onClick={() => void exportarCsv()}
-              title="Formato de laboratorio de 9 columnas exactas: Línea, Cuadrado, Cantidad, Tipo, Color y dimensiones disponibles. El volumen requiere medición 3D.">
+              title="Formato de laboratorio de 10 columnas: Línea, Cuadrado, Cantidad, Tipo, Color, altura y diámetro en µm y mm y volumen cuando exista medición 3D.">
               {exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}
             </button>
             <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
@@ -666,7 +681,7 @@ export default function ReportePage({
           <p role="status" aria-live="polite" className="font-semibold text-[var(--petrol)]">
             {idsSeleccionadosExportacion.length} de {totalExportacion} detecciones seleccionadas para exportación
           </p>
-          <p className="text-[var(--ink-soft)]">CSV de todas las imágenes del lote (solo detecciones marcadas) · Formato laboratorio de 9 columnas · PDF de la selección</p>
+          <p className="text-[var(--ink-soft)]">CSV de todas las imágenes del lote (solo detecciones marcadas) · Formato laboratorio de 10 columnas · PDF de la selección</p>
         </div>
         <dl aria-label="Trazabilidad del análisis" className="grid grid-cols-2 gap-x-4 gap-y-5 border-y border-[var(--line-strong)] py-5 md:grid-cols-3 lg:grid-cols-6">
           <Metadato label="Dataset · ID" value={loadedDatasetId ? `#${loadedDatasetId}` : "No verificado"} />
@@ -765,6 +780,25 @@ export default function ReportePage({
             className="border-b border-[var(--line)] bg-[var(--paper-soft)] px-4 py-2 text-xs text-[var(--ink-soft)] sm:px-6">
             Segmentación no disponible en esta imagen: el modelo de boxes devuelve cajas, no máscaras reales. Se muestran las cajas y sus porcentajes de confianza.
           </p>}
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--paper-soft)] px-4 py-3 sm:px-6"
+            aria-label="Selección para exportar de la imagen abierta">
+            <p className="mr-auto text-xs font-semibold text-[var(--petrol)]">
+              Exportar microplásticos: {seleccionadasImagen}/{currentParticles.length} de esta imagen
+            </p>
+            <button type="button" onClick={() => marcarImagenActual(true)}
+              disabled={!currentParticles.length || seleccionadasImagen === currentParticles.length}
+              className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold disabled:opacity-40">
+              Incluir todas de esta imagen
+            </button>
+            <button type="button" onClick={() => marcarImagenActual(false)}
+              disabled={seleccionadasImagen === 0}
+              className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold disabled:opacity-40">
+              Excluir todas de esta imagen
+            </button>
+            <p className="w-full text-[11px] text-[var(--ink-soft)]">
+              Selecciona una caja amarilla para incluir o excluir esa partícula desde su ficha, o usa las casillas de la tabla inferior.
+            </p>
+          </div>
           <div className="grid lg:grid-cols-[minmax(0,1fr)_290px]">
             <figure className="min-w-0 bg-[#182521]">
               <div className={zoom
@@ -1233,7 +1267,7 @@ export default function ReportePage({
             <p><strong className="font-semibold text-[var(--ink)]">Alcance.</strong> Las detecciones y clasificaciones son resultados del modelo de visión computacional; no constituyen confirmación química del material.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja, según los datos disponibles.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de píxeles de la máscara cuando se dispone de segmentación y, en otro caso, del recorte de caja, que puede incluir fondo.</p>
-            <p><strong className="font-semibold text-[var(--ink)]">Exportación CSV.</strong> El archivo reúne las detecciones de todas las imágenes del lote en las nueve columnas del formato de laboratorio. Longitud y ancho son aproximaciones de caja cuando existe escala; el volumen queda vacío sin medición 3D. Los archivos históricos pueden carecer del nombre original.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Exportaciones CSV y PDF.</strong> Las partículas elegidas se presentan en diez columnas y en los grupos Posición, Conteo y Morfología. Altura y diámetro son dimensiones aproximadas de caja cuando existe escala; sus equivalentes en mm se convierten desde µm. El volumen queda vacío si no se dispone de una medición 3D validada. Los archivos históricos pueden carecer del nombre original.</p>
           </div>
         </div>
       </section>

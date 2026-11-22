@@ -491,7 +491,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(print).not.toHaveBeenCalled();
   });
 
-  it("muestra un único CSV laboratorio de nueve columnas y descarga directamente", async () => {
+  it("muestra un único CSV laboratorio de diez columnas y descarga directamente", async () => {
     obtener.mockResolvedValue({
       ...analysis(110),
       casillas: [{ id_casilla: 14, etiqueta: "Casilla 1", bbox_xyxy: [0, 0, 100, 100], confianza: 0.95, cantidad_particulas: 1 }],
@@ -502,6 +502,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.queryByRole("button", { name: "CSV con casillas" })).toBeNull();
     expect(screen.queryByRole("button", { name: "CSV científico" })).toBeNull();
     expect(screen.getByText(/CSV de todas las imágenes del lote/)).toBeTruthy();
+    expect(screen.getByText(/Formato laboratorio de 10 columnas/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(exportar).toHaveBeenCalledExactlyOnceWith({
@@ -970,5 +971,22 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(fila.checked).toBe(false);
     fireEvent.click(fila);
     expect(ficha.checked).toBe(true);
+  });
+
+  it("permite incluir o excluir todas las detecciones desde la imagen abierta sin alterar el resto del lote", async () => {
+    obtener.mockImplementation(async (id: number) => id === 110
+      ? analysis(110, [baseParticle, { ...baseParticle, id_particula: 6 }])
+      : analysis(111, [{ ...baseParticle, id_particula: 28 }]));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("Exportar microplásticos: 2/2 de esta imagen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Excluir todas de esta imagen" }));
+    expect(screen.getByText("1 de 3 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(screen.getByText("Exportar microplásticos: 0/2 de esta imagen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }));
+    expect(screen.getByText("Exportar microplásticos: 1/1 de esta imagen")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 1 · 2 detecciones" }));
+    fireEvent.click(screen.getByRole("button", { name: "Incluir todas de esta imagen" }));
+    expect(screen.getByText("3 de 3 detecciones seleccionadas para exportación")).toBeTruthy();
   });
 });
