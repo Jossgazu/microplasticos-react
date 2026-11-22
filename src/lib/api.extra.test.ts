@@ -18,6 +18,7 @@ import {
   descargarArchivoAdministrativoSeguro,
   descargarImagenProtegida,
   descargarResultadosCsv,
+  descargarSeleccionDataset,
   eliminarDatasetAnalisisAdmin,
   ejecutarAnalisis,
   guardarSesion,
@@ -399,6 +400,87 @@ describe("API: permisos, sesión y archivos privados", () => {
     await descargarResultadosCsv({ analisisIds: [18, 19], formato: "casillas" });
     expect(requests()[0].url).toContain("formato=casillas");
     expect(anchorClick).toHaveBeenCalledTimes(1);
+  });
+
+  it("envía la selección de partículas por POST autenticado y respeta el nombre CSV seguro del servidor", async () => {
+    vi.useFakeTimers();
+    const nombres: string[] = [];
+    anchorClick.mockImplementationOnce(function (this: HTMLAnchorElement) { nombres.push(this.download); });
+    fetchMock().mockResolvedValueOnce(new Response(new Blob(["Linea;Cuadrado\n"], { type: "text/csv" }), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="microplastscan_qa-18_lote-87_colecta-2026-11-10_exportado-2026-11-22_seleccion-2.csv"',
+      },
+    }));
+    await descargarSeleccionDataset({
+      datasetId: 87, particulaIds: [101, 104], formato: "csv",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    });
+    expect(requests()[0].url).toBe("/api/v1/datasets-analisis/87/exportar/");
+    expect(requests()[0].method).toBe("POST");
+    expect(requests()[0].init?.body).toBe(JSON.stringify({
+      formato: "csv", particula_ids: [101, 104],
+    }));
+    expect(new Headers(requests()[0].init?.headers).get("Authorization")).toBe("Bearer JWT-sintetico-para-pruebas");
+    expect(new Headers(requests()[0].init?.headers).get("Content-Type")).toBe("application/json");
+    expect(nombres).toEqual([
+      "microplastscan_qa-18_lote-87_colecta-2026-11-10_exportado-2026-11-22_seleccion-2.csv",
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:descarga-qa");
+  });
+
+  it("descarga PDF parcial validando Content-Type y sin aceptar nombres de archivo inseguros", async () => {
+    const nombres: string[] = [];
+    anchorClick.mockImplementationOnce(function (this: HTMLAnchorElement) { nombres.push(this.download); });
+    fetchMock().mockResolvedValueOnce(new Response(new Blob(["%PDF-"], { type: "application/pdf" }), {
+      status: 200, headers: { "Content-Type": "application/pdf",
+        "Content-Disposition": 'attachment; filename="../../otro.pdf"' },
+    }));
+    await descargarSeleccionDataset({
+      datasetId: 87, particulaIds: [5], formato: "pdf",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    });
+    expect(nombres).toEqual(["microplastscan-dataset-87-seleccion-1.pdf"]);
+    expect(requests()[0].init?.body).toBe(JSON.stringify({ formato: "pdf", particula_ids: [5] }));
+    anchorClick.mockImplementationOnce(function (this: HTMLAnchorElement) { nombres.push(this.download); });
+    fetchMock().mockResolvedValueOnce(new Response(new Blob(["%PDF-selected"], { type: "application/pdf" }), {
+      status: 200, headers: {
+        "Content-Type": "application/pdf",
+        "Content-Disposition": 'attachment; filename="microplastscan_qa-18_lote-87_colecta-2026-11-10_exportado-2026-11-22_seleccion-1.pdf"',
+      },
+    }));
+    await descargarSeleccionDataset({
+      datasetId: 87, particulaIds: [5], formato: "pdf",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    });
+    expect(nombres[1]).toBe(
+      "microplastscan_qa-18_lote-87_colecta-2026-11-10_exportado-2026-11-22_seleccion-1.pdf",
+    );
+    fetchMock().mockResolvedValueOnce(new Response("<html>proxy</html>", {
+      status: 200, headers: { "Content-Type": "text/html" },
+    }));
+    await expect(descargarSeleccionDataset({
+      datasetId: 87, particulaIds: [5], formato: "pdf",
+      archivo: {},
+    })).rejects.toMatchObject({ status: 502 });
+    expect(anchorClick).toHaveBeenCalledTimes(2);
+  });
+
+  it("no permite exportar selección vacía, duplicada o fuera de rango y propaga errores de acceso", async () => {
+    const archivo = { codigoMuestra: "QA-18", datasetId: 87 };
+    for (const particulaIds of [[], [3, 3], [0], [-2], [1.5], [Number.MAX_SAFE_INTEGER + 1]]) {
+      await expect(descargarSeleccionDataset({
+        datasetId: 87, particulaIds, formato: "csv", archivo,
+      })).rejects.toMatchObject({ status: 400 });
+    }
+    expect(fetchMock()).not.toHaveBeenCalled();
+    fetchMock().mockResolvedValueOnce(json({}, { error: "No autorizado para esta selección." }, 404));
+    await expect(descargarSeleccionDataset({
+      datasetId: 87, particulaIds: [3], formato: "csv", archivo,
+    })).rejects.toMatchObject({ status: 404 });
+    expect(anchorClick).not.toHaveBeenCalled();
   });
 
   it("no toma tokens ajenos al renovar: un refresh rechazado invalida la sesión local", async () => {

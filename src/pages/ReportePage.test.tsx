@@ -5,13 +5,14 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, obtenerDataset, exportar, exportarPdf, descargarImagen } = vi.hoisted(() => ({
-  obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(), descargarImagen: vi.fn(),
+const { obtener, obtenerDataset, exportar, exportarPdf, exportarSeleccion, descargarImagen } = vi.hoisted(() => ({
+  obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
+  exportarSeleccion: vi.fn(), descargarImagen: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   obtenerAnalisis: obtener, obtenerDatasetAnalisis: obtenerDataset,
-  descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf,
+  descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf, descargarSeleccionDataset: exportarSeleccion,
   descargarImagenProtegida: descargarImagen,
 }));
 vi.mock("../components/ReportCharts", () => ({
@@ -54,7 +55,8 @@ function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
 }
 
 beforeEach(() => {
-  obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset(); descargarImagen.mockReset();
+  obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
+  exportarSeleccion.mockReset(); descargarImagen.mockReset();
   obtener.mockImplementation(async (id: number) => analysis(id));
   obtenerDataset.mockImplementation(async (id: number) => ({
     id_dataset: id, id_muestra: 18,
@@ -62,6 +64,7 @@ beforeEach(() => {
   }));
   exportar.mockResolvedValue(undefined);
   exportarPdf.mockResolvedValue(undefined);
+  exportarSeleccion.mockResolvedValue(undefined);
   descargarImagen.mockResolvedValue(new Blob(["imagen QA"], { type: "image/png" }));
   Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
 });
@@ -212,7 +215,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(tituloImagen.compareDocumentPosition(tituloTabla) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     expect(screen.getAllByRole("columnheader").map((cabecera) => cabecera.textContent)).toEqual([
-      "ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB",
+      "Exportar", "ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB",
     ]);
     expect(screen.queryByRole("columnheader", { name: /confianza|circularidad/i })).toBeNull();
     const longitudAproximada = longitudCajaUm(baseParticle);
@@ -893,5 +896,79 @@ describe("reporte de análisis y exportación CP-08", () => {
       analisisIds: [110, 111], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
     }));
+    expect(exportarSeleccion).not.toHaveBeenCalled();
+  });
+
+  it("mantiene la selección individual entre imágenes y exporta solamente los IDs elegidos a PDF y CSV", async () => {
+    obtener.mockImplementation(async (id: number) => id === 110
+      ? analysis(110, [
+        baseParticle, { ...baseParticle, id_particula: 6, clase_n4: "FRAGMENTO" },
+        { ...baseParticle, id_particula: 7, confianza_n4: "0.8" },
+      ])
+      : analysis(111, [{ ...baseParticle, id_particula: 28 }]));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("4 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    fireEvent.click(within(tabla).getByRole("checkbox", { name: "Exportar partícula #6 de imagen 1" }));
+    expect(screen.getByText("3 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }));
+    expect((within(tabla).getByRole("checkbox", { name: "Exportar partícula #28 de imagen 2" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledExactlyOnceWith({
+      datasetId: 87, particulaIds: [5, 7, 28], formato: "pdf",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    }));
+    expect(exportarPdf).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportarSeleccion).toHaveBeenLastCalledWith({
+      datasetId: 87, particulaIds: [5, 7, 28], formato: "csv",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    }));
+    expect(exportar).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Imagen 1 · 3 detecciones" }));
+    expect((within(tabla).getByRole("checkbox", { name: "Exportar partícula #6 de imagen 1" }) as HTMLInputElement).checked).toBe(false);
+  });
+
+  it("selecciona las detecciones filtradas de la imagen actual aunque estén en otra página", async () => {
+    obtener.mockResolvedValue(analysis(110, Array.from({ length: 21 }, (_, indice) => ({
+      ...baseParticle, id_particula: 101 + indice, clase_n4: indice === 20 ? "FRAGMENTO" : "FIBRA",
+    }))));
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Exportar PDF" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("0 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Seleccionar filtradas de esta imagen" }));
+    expect(screen.getByText("21 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
+    fireEvent.change(screen.getByLabelText("Forma"), { target: { value: "FRAGMENTO" } });
+    fireEvent.click(screen.getByRole("button", { name: "Seleccionar filtradas de esta imagen" }));
+    expect(screen.getByText("1 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledWith({
+      datasetId: 87, particulaIds: [121], formato: "csv",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Limpiar filtros" }));
+    expect(screen.getByText("1 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Seleccionar todas del lote" }));
+    expect(screen.getByText("21 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
+  });
+
+  it("sincroniza el selector de la ficha del visor con la casilla de la tabla", async () => {
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "#5" }));
+    const tabla = screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" });
+    const fila = within(tabla).getByRole("checkbox", { name: "Exportar partícula #5 de imagen 1" }) as HTMLInputElement;
+    const ficha = screen.getByLabelText("Incluir partícula #5 en exportación") as HTMLInputElement;
+    expect(fila.checked).toBe(true);
+    expect(ficha.checked).toBe(true);
+    fireEvent.click(ficha);
+    expect(fila.checked).toBe(false);
+    fireEvent.click(fila);
+    expect(ficha.checked).toBe(true);
   });
 });
