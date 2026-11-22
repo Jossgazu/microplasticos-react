@@ -3,7 +3,7 @@ import { PastelColores } from "../components/ReportCharts";
 import { BarrasPorImagen, MapaCalorCasillas, TamanosPorMorfologia } from "../components/GraficosCientificos";
 import ImagenProtegida from "../components/ImagenProtegida";
 import {
-  ApiError, descargarReportePdf, descargarResultadosCsv, listarDatasetsAnalisis,
+  ApiError, descargarReportePdf, descargarResultadosCsv, descargarSeleccionDataset, listarDatasetsAnalisis,
   obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
@@ -16,7 +16,10 @@ const EMPTY_ANALYSIS_IDS: number[] = [];
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 const porcentaje = new Intl.NumberFormat("es-PE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
+type ModoInteraccion = "inspeccionar" | "seleccionar";
+type ExportacionEnCurso = "csv-seleccion" | "pdf-seleccion" | "csv-completo" | "pdf-completo";
 const SIN_CASILLA = "SIN_CASILLA";
+const claveExportacion = (analisisId: number, particulaId: number): `${number}-${number}` => `${analisisId}-${particulaId}`;
 
 function bboxValida(bbox?: number[] | null): bbox is [number, number, number, number] {
   return Boolean(bbox && bbox.length === 4 && bbox.every(Number.isFinite) &&
@@ -331,10 +334,14 @@ export default function ReportePage({
   const [loadedDatasetId, setLoadedDatasetId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [exporting, setExporting] = useState<"csv" | "pdf" | null>(null);
+  const [exporting, setExporting] = useState<ExportacionEnCurso | null>(null);
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
+  // Selección PERSONALIZADA: empieza vacía. La descarga completa no depende de ella.
+  const [seleccionExportacion, setSeleccionExportacion] = useState<Set<string>>(() => new Set());
+  const [modoInteraccion, setModoInteraccion] = useState<ModoInteraccion>("inspeccionar");
+  const [mostrarRevisionExportacion, setMostrarRevisionExportacion] = useState(false);
   const [modoImagen, setModoImagen] = useState<ModoImagen>("anotada");
   const [erroresImagen, setErroresImagen] = useState<Record<number, { original?: boolean; anotada?: boolean }>>({});
   const [tamanoImagen, setTamanoImagen] = useState<{ ancho: number; alto: number } | null>(null);
@@ -365,6 +372,9 @@ export default function ReportePage({
     setPage(0);
     setSelectedImage(0);
     setSelectedParticle(null);
+    setSeleccionExportacion(new Set());
+    setModoInteraccion("inspeccionar");
+    setMostrarRevisionExportacion(false);
     setTamanoImagen(null);
     setTipo("TODAS");
     setCasillaFiltro("TODAS");
@@ -387,6 +397,8 @@ export default function ReportePage({
       .then((response) => {
         if (active) {
           setDetails(response.details);
+          // No elegir detecciones ocultas sin una acción expresa del usuario.
+          setSeleccionExportacion(new Set());
           setDataset(response.dataset);
           setLoadedDatasetId(response.datasetId);
           const primera = response.details[0];
@@ -402,12 +414,28 @@ export default function ReportePage({
   }, [analysisIds, datasetId, admin]);
 
   const particles = useMemo(() => filasDeParticulas(details), [details]);
+  const particulasSeleccionadasExportacion = particles
+    .filter((particula) => seleccionExportacion.has(claveExportacion(particula.id_analisis, particula.id_particula)));
+  const idsSeleccionadosExportacion = [...new Set(particulasSeleccionadasExportacion.map((particula) => particula.id_particula))];
+  const totalExportacion = particles.length;
+  const seleccionCompleta = totalExportacion > 0 && idsSeleccionadosExportacion.length === totalExportacion;
   const asignaciones = useMemo(() => new Map(details.flatMap((analisis) =>
     analisis.particulas.map((particula) => [
       `${analisis.id_analisis}-${particula.id_particula}`, casillaContabilizada(particula, analisis),
     ] as const))), [details]);
   const asociacionDe = (particula: { id_analisis: number; id_particula: number }) =>
     asignaciones.get(`${particula.id_analisis}-${particula.id_particula}`);
+  const seleccionadasNoContabilizadas = particulasSeleccionadasExportacion.filter((particula) =>
+    !idCasillaValido(asociacionDe(particula)));
+  const seleccionadasExcluidas = seleccionadasNoContabilizadas.filter((particula) =>
+    asociacionDe(particula) === null).length;
+  const seleccionadasSinEvaluar = seleccionadasNoContabilizadas.length - seleccionadasExcluidas;
+  const seleccionPorImagen = details.map((analisis, indice) => ({
+    analisis,
+    indice,
+    particulas: analisis.particulas.filter((p) =>
+      seleccionExportacion.has(claveExportacion(analisis.id_analisis, p.id_particula))),
+  })).filter((item) => item.particulas.length > 0);
   const estadisticas = useMemo(() => estadisticasDelLote(details, asignaciones), [details, asignaciones]);
   const graficasParticles = estadisticas.contabilizadas;
   const contadasLote = graficasParticles.length;
@@ -432,6 +460,8 @@ export default function ReportePage({
   const currentParticles = useMemo(() => particles.filter((item) =>
     item.id_analisis === selected?.id_analisis
   ), [particles, selected?.id_analisis]);
+  const seleccionadasImagen = currentParticles.filter((item) =>
+    seleccionExportacion.has(claveExportacion(item.id_analisis, item.id_particula))).length;
   const modelos = [...new Set(details.map((item) => item.modelo_version).filter(Boolean))];
   const modelosCasillas = [...new Set(details.map((item) => item.modelo_casillas_version).filter((value): value is string => Boolean(value)))];
   const estadosCasillas = [...new Set(details.map((item) => item.estado_casillas).filter((value): value is string => Boolean(value)))];
@@ -477,6 +507,14 @@ export default function ReportePage({
   ), [currentParticles, tipo, casillaFiltro, soloRevision, hayEvaluacionImagen, mostrarExcluidas, asignaciones]);
   const totalPages = Math.max(1, Math.ceil(filtradas.length / PAGE_SIZE));
   const rows = filtradas.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const seleccionVisiblesCompleta = filtradas.length > 0 && filtradas.every((particula) =>
+    seleccionExportacion.has(claveExportacion(particula.id_analisis, particula.id_particula)));
+  const idsFiltradas = new Set(filtradas.map((p) => p.id_particula));
+  const idsVisor = new Set(mostrarParticulas ? particulasVisor.map((p) => p.id_particula) : []);
+  const seleccionadasOcultasTabla = currentParticles.filter((p) =>
+    seleccionExportacion.has(claveExportacion(p.id_analisis, p.id_particula)) && !idsFiltradas.has(p.id_particula)).length;
+  const seleccionadasOcultasVisor = currentParticles.filter((p) =>
+    seleccionExportacion.has(claveExportacion(p.id_analisis, p.id_particula)) && !idsVisor.has(p.id_particula)).length;
   const erroresSeleccion = selected ? erroresImagen[selected.id_analisis] : undefined;
   // Una salida guardada no implica detecciones: con cero partículas el modo
   // «Detecciones» debe permanecer deshabilitado aunque exista el archivo.
@@ -496,36 +534,67 @@ export default function ReportePage({
   const poligono = marcada?.segmentacion_xy;
   const poligonoValido = mascaraValida(poligono);
 
-  async function exportarCsv() {
-    if (exporting) return;
-    setExporting("csv");
-    setError("");
-    try {
-      await descargarResultadosCsv({
-        analisisIds: details.map((item) => item.id_analisis),
-        formato: "laboratorio",
-        archivo: {
-          codigoMuestra: first.muestra.codigo,
-          datasetId: loadedDatasetId,
-          fechaColecta: first.muestra.fecha_colecta,
-        },
-      });
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el CSV.");
-    } finally {
-      setExporting(null);
-    }
+  function marcarDeteccion(analisisId: number, particulaId: number, incluir: boolean) {
+    const clave = claveExportacion(analisisId, particulaId);
+    setSeleccionExportacion((anteriores) => {
+      const siguientes = new Set(anteriores);
+      if (incluir) siguientes.add(clave);
+      else siguientes.delete(clave);
+      return siguientes;
+    });
   }
 
-  async function exportarPdf() {
-    if (exporting) return;
-    setExporting("pdf");
+  function marcarVisibles(incluir: boolean) {
+    setSeleccionExportacion((anteriores) => {
+      const siguientes = new Set(anteriores);
+      for (const particula of filtradas) {
+        const clave = claveExportacion(particula.id_analisis, particula.id_particula);
+        if (incluir) siguientes.add(clave);
+        else siguientes.delete(clave);
+      }
+      return siguientes;
+    });
+  }
+
+  /** Acceso directo desde el visor; no depende de los filtros de la tabla. */
+  function marcarImagenActual(incluir: boolean) {
+    setSeleccionExportacion((anteriores) => {
+      const siguientes = new Set(anteriores);
+      for (const particula of currentParticles) {
+        const clave = claveExportacion(particula.id_analisis, particula.id_particula);
+        if (incluir) siguientes.add(clave);
+        else siguientes.delete(clave);
+      }
+      return siguientes;
+    });
+  }
+
+  async function exportar(formato: "csv" | "pdf", alcance: "seleccion" | "completo") {
+    if (exporting || (alcance === "seleccion" && !idsSeleccionadosExportacion.length)) return;
+    setExporting(`${formato}-${alcance}`);
     setError("");
     try {
-      if (!loadedDatasetId) throw new ApiError("Este reporte no está vinculado a un dataset verificable.");
-      await descargarReportePdf({ datasetId: loadedDatasetId });
+      if (alcance === "seleccion") {
+        if (!loadedDatasetId) throw new ApiError("La exportación de la selección requiere un dataset identificado.", 400);
+        await descargarSeleccionDataset({
+          datasetId: loadedDatasetId,
+          particulaIds: idsSeleccionadosExportacion,
+          formato,
+          archivo: { codigoMuestra: first.muestra.codigo, datasetId: loadedDatasetId,
+            fechaColecta: first.muestra.fecha_colecta },
+        });
+      } else if (formato === "pdf") {
+        if (!loadedDatasetId) throw new ApiError("Este reporte no está vinculado a un dataset verificable.");
+        await descargarReportePdf({ datasetId: loadedDatasetId });
+      } else {
+        await descargarResultadosCsv({
+          analisisIds: details.map((item) => item.id_analisis), formato: "laboratorio",
+          archivo: { codigoMuestra: first.muestra.codigo, datasetId: loadedDatasetId,
+            fechaColecta: first.muestra.fecha_colecta },
+        });
+      }
     } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "No se pudo descargar el PDF.");
+      setError(reason instanceof ApiError ? reason.message : `No se pudo descargar el ${formato.toUpperCase()}.`);
     } finally {
       setExporting(null);
     }
@@ -541,15 +610,22 @@ export default function ReportePage({
     setSelectedParticle(null);
     setTamanoImagen(null);
     const siguiente = details[indice];
-    setModoImagen(siguiente && (siguiente.casillas?.length || siguiente.estado_casillas === "SIN_DETECCIONES")
+    setModoImagen(modoInteraccion === "seleccionar" || siguiente && (siguiente.casillas?.length || siguiente.estado_casillas === "SIN_DETECCIONES")
       ? "original" : "anotada");
   }
 
   function irADeteccion(id: number, indice: number) {
-    setSelectedImage(indice);
+    elegirImagen(indice);
+    setModoInteraccion("inspeccionar");
     setSelectedParticle(id);
     setModoImagen("original");
-    setTamanoImagen(null);
+    // La revisión puede llevar a una detección excluida: hacerla localizable.
+    setMostrarExcluidas(true);
+    setMostrarParticulas(true);
+    setConfianzaMinima(0);
+    const analisis = details[indice];
+    const posicion = analisis?.particulas.findIndex((p) => p.id_particula === id) ?? 0;
+    setPage(Math.floor(Math.max(0, posicion) / PAGE_SIZE));
     document.getElementById("visor-detecciones")?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
@@ -562,6 +638,21 @@ export default function ReportePage({
       !hayEvaluacionImagen || mostrarExcluidas || idCasillaValido(asociacionDe(p)));
     const posicion = filasVisibles.findIndex((p) => p.id_particula === particula.id_particula);
     setPage(Math.floor(Math.max(0, posicion) / PAGE_SIZE));
+  }
+
+  function interactuarConParticula(particula: Particula) {
+    if (modoInteraccion === "inspeccionar") {
+      seleccionarParticulaDelVisor(particula);
+      return;
+    }
+    if (!selected) return;
+    const clave = claveExportacion(selected.id_analisis, particula.id_particula);
+    setSeleccionExportacion((anteriores) => {
+      const siguientes = new Set(anteriores);
+      if (siguientes.has(clave)) siguientes.delete(clave);
+      else siguientes.add(clave);
+      return siguientes;
+    });
   }
 
   if (loading) return <div role="status" className="border-y-2 border-[var(--ink)] px-6 py-10">
@@ -594,21 +685,19 @@ export default function ReportePage({
             </p>
             {dataset?.nombre && <p className="mt-3 text-sm"><span className="text-[var(--ink-soft)]">Nombre del dataset:</span> {dataset.nombre}</p>}
           </div>
-          <div className="flex flex-wrap items-end gap-2 lg:justify-end" aria-label="Exportaciones del informe">
+          <div className="flex flex-wrap items-end gap-2 lg:max-w-sm lg:justify-end" aria-label="Exportaciones completas del informe">
+            <p className="w-full text-xs font-semibold lg:text-right">Descargar lote completo · {totalExportacion} detecciones</p>
             <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting)} onClick={() => void exportarCsv()}
-              title="Formato de laboratorio de 9 columnas exactas: Línea, Cuadrado, Cantidad, Tipo, Color y dimensiones disponibles. El volumen requiere medición 3D.">
-              {exporting === "csv" ? "Exportando CSV…" : "Exportar CSV"}
+              disabled={Boolean(exporting) || !totalExportacion} onClick={() => void exportar("csv", "completo")}
+              title="Formato de laboratorio de 10 columnas: Línea, Cuadrado, Cantidad, Tipo, Color, altura y diámetro en µm y mm y volumen cuando exista medición 3D.">
+              {exporting === "csv-completo" ? "Exportando CSV completo…" : "CSV completo"}
             </button>
             <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportarPdf()}>
-              {exporting === "pdf" ? "Exportando PDF…" : "Exportar PDF"}
+              disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportar("pdf", "completo")}>
+              {exporting === "pdf-completo" ? "Exportando PDF completo…" : "PDF completo"}
             </button>
           </div>
         </div>
-        <p className="border-t border-[var(--line)] py-2 text-right text-[11px] text-[var(--ink-soft)]">
-          CSV de todas las imágenes del lote · Formato laboratorio de 9 columnas
-        </p>
         <dl aria-label="Trazabilidad del análisis" className="grid grid-cols-2 gap-x-4 gap-y-5 border-y border-[var(--line-strong)] py-5 md:grid-cols-3 lg:grid-cols-6">
           <Metadato label="Dataset · ID" value={loadedDatasetId ? `#${loadedDatasetId}` : "No verificado"} />
           <Metadato label="Muestra · ID" value={`#${first.muestra.id_muestra}`} />
@@ -636,7 +725,79 @@ export default function ReportePage({
         </p>
       </header>
       {error && <p role="alert" className="my-5 border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">{error}</p>}
-      <section id="visor-detecciones" className="mt-14 scroll-mt-6">
+      <section aria-label="Selección personalizada para exportar" className="mt-8 border-2 border-[var(--petrol)] bg-[var(--paper-soft)] p-4 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div aria-label="Estado de selección para exportar">
+            <h2 className="font-display text-2xl">Selección para exportación</h2>
+            <p role="status" aria-live="polite" className="mt-2 text-sm font-semibold text-[var(--petrol)]">
+              {idsSeleccionadosExportacion.length} de {totalExportacion} detecciones seleccionadas para exportación
+            </p>
+            <p className="mt-1 text-xs text-[var(--ink-soft)]">Formato laboratorio de 10 columnas · CSV y PDF con los IDs elegidos.</p>
+          </div>
+          <div className="flex flex-wrap gap-2" aria-label="Exportar selección personalizada">
+            <button type="button" disabled={Boolean(exporting) || !loadedDatasetId || !idsSeleccionadosExportacion.length}
+              onClick={() => void exportar("csv", "seleccion")}
+              className="min-h-11 border border-[var(--petrol)] bg-[var(--paper)] px-4 py-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40">
+              {exporting === "csv-seleccion" ? "Exportando CSV de selección…" : "CSV de selección"}
+            </button>
+            <button type="button" disabled={Boolean(exporting) || !loadedDatasetId || !idsSeleccionadosExportacion.length}
+              onClick={() => void exportar("pdf", "seleccion")}
+              className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-4 py-3 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-40">
+              {exporting === "pdf-seleccion" ? "Exportando PDF de selección…" : "PDF de selección"}
+            </button>
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2" aria-label="Acciones de selección del lote">
+          <button type="button" onClick={() => setSeleccionExportacion(new Set(particles.map((p) => claveExportacion(p.id_analisis, p.id_particula))))}
+            disabled={seleccionCompleta || !totalExportacion}
+            className="min-h-10 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-medium disabled:opacity-40">Seleccionar todas del lote</button>
+          <button type="button" onClick={() => setSeleccionExportacion(new Set(particles.filter((p) => idCasillaValido(asociacionDe(p))).map((p) => claveExportacion(p.id_analisis, p.id_particula))))}
+            disabled={!totalExportacion} title="Reemplaza la selección del lote por las partículas con casilla válida (≥50 %)."
+            className="min-h-10 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-medium disabled:opacity-40">Seleccionar solo contabilizadas</button>
+          <button type="button" onClick={() => setSeleccionExportacion(new Set())} disabled={!idsSeleccionadosExportacion.length}
+            className="min-h-10 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-medium disabled:opacity-40">Deseleccionar todas</button>
+          <button type="button" aria-expanded={mostrarRevisionExportacion} aria-controls="revision-exportacion"
+            onClick={() => setMostrarRevisionExportacion((anterior) => !anterior)}
+            className="min-h-10 border border-[var(--petrol)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold text-[var(--petrol)]">Revisar selección</button>
+        </div>
+        <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">
+          «Todas del lote» incluye detecciones excluidas u ocultas. «Solo contabilizadas» reemplaza la selección por las que cumplen la regla del 50 % en todo el lote.
+        </p>
+        {!idsSeleccionadosExportacion.length && <p className="mt-3 text-xs">Aún no hay partículas seleccionadas. Márcalas en el visor o en la tabla; la descarga completa está disponible arriba.</p>}
+        {!loadedDatasetId && <p className="mt-3 text-xs">La descarga de una selección requiere un dataset identificado.</p>}
+        {Boolean(seleccionadasExcluidas || seleccionadasSinEvaluar) && <p role="status" className="mt-3 border-l-4 border-[var(--ochre)] pl-3 text-xs" aria-label="Advertencias de selección para exportar">
+          La selección incluye {seleccionadasExcluidas} excluidas del conteo por la regla del 50 % y {seleccionadasSinEvaluar} sin evaluación verificable. Se exportarán porque las has elegido.
+        </p>}
+        {Boolean(seleccionadasOcultasTabla || seleccionadasOcultasVisor) && <p className="mt-3 text-xs" aria-label="Seleccionadas ocultas en la imagen abierta">
+          En la imagen abierta: {seleccionadasOcultasTabla} seleccionadas ocultas por los filtros de la tabla y {seleccionadasOcultasVisor} ocultas en el visor. Revisa sus IDs o usa «Ver partícula» para localizarlas.
+        </p>}
+        {idsSeleccionadosExportacion.length > seleccionadasImagen && <p className="mt-2 text-xs text-[var(--ink-soft)]">
+          {idsSeleccionadosExportacion.length - seleccionadasImagen} seleccionadas en otras imágenes del lote.
+        </p>}
+        {mostrarRevisionExportacion && <section id="revision-exportacion" aria-label="Revisión de selección para exportar" className="mt-4 max-h-[32rem] space-y-4 overflow-y-auto border-t border-[var(--line-strong)] pt-4">
+          {!seleccionPorImagen.length && <p className="text-sm">La selección está vacía.</p>}
+          {seleccionPorImagen.map(({ analisis, indice, particulas }) => <section key={analisis.id_analisis} aria-label={`Selección de imagen ${indice + 1}`} className="border border-[var(--line)] bg-[var(--paper)] p-3">
+            <h3 className="break-words text-sm font-semibold">{analisis.nombre_archivo_original || `Imagen ${indice + 1} · Análisis #${analisis.id_analisis}`}</h3>
+            <p className="mt-1 text-xs text-[var(--ink-soft)]">{particulas.length}/{analisis.particulas.length} seleccionadas · Imagen {indice + 1} · Análisis #{analisis.id_analisis}</p>
+            <ul className="mt-3 space-y-2">
+              {particulas.map((particula) => {
+                const asociacion = asignaciones.get(claveExportacion(analisis.id_analisis, particula.id_particula));
+                return <li key={particula.id_particula} className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--line)] pt-2 text-xs">
+                  <span>#{particula.id_particula} · {titleCase(particula.clase_n4)} · {idCasillaValido(asociacion) ? "Contabilizada" : asociacion === null ? "Excluida del conteo (regla 50 %)" : "Sin evaluación verificable"}</span>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" aria-label={`Ver partícula #${particula.id_particula} de imagen ${indice + 1}`}
+                      onClick={() => irADeteccion(particula.id_particula, indice)} className="min-h-9 border border-[var(--line-strong)] px-3 py-2">Ver partícula</button>
+                    <button type="button" aria-label={`Quitar partícula #${particula.id_particula}`}
+                      onClick={() => marcarDeteccion(analisis.id_analisis, particula.id_particula, false)} className="min-h-9 border border-[var(--line-strong)] px-3 py-2">Quitar</button>
+                  </div>
+                </li>;
+              })}
+            </ul>
+          </section>)}
+        </section>}
+      </section>
+
+      <section id="visor-detecciones" className="mt-10 scroll-mt-6">
         <SeccionCabecera numeroSeccion="01 / INSPECCIÓN" titulo="Imagen analizada"
           descripcion="Seleccione una micrografía del lote para inspeccionarla. La tabla siguiente mostrará únicamente las partículas de la imagen seleccionada." />
         <div className="border border-[var(--line-strong)]">
@@ -658,11 +819,29 @@ export default function ReportePage({
               </div>
               <button type="button" disabled={!originalDisponible} onClick={() => { setModoImagen("original"); setTamanoImagen(null); }}
                 aria-pressed={Boolean(urlImagen && !vistaAnotada)} className={urlImagen && !vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Original</button>
-              <button type="button" disabled={!anotadaDisponible} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
+              <button type="button" disabled={!anotadaDisponible || modoInteraccion === "seleccionar"} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
                 aria-pressed={vistaAnotada} className={vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Detecciones</button>
               <button type="button" onClick={() => setZoom((z) => !z)} aria-pressed={zoom}
                 className="min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10">{zoom ? "Ajustar" : "Ampliar"}</button>
             </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 border-b border-[var(--line-strong)] bg-[var(--paper-soft)] px-4 py-3 sm:px-6">
+            <div role="group" aria-label="Modo de interacción del visor" className="flex flex-wrap gap-1">
+              <button type="button" aria-pressed={modoInteraccion === "inspeccionar"}
+                onClick={() => setModoInteraccion("inspeccionar")}
+                className={modoInteraccion === "inspeccionar" ? "min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-4 py-2 text-xs font-semibold text-white" : "min-h-11 border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold"}>Inspeccionar</button>
+              <button type="button" aria-pressed={modoInteraccion === "seleccionar"} disabled={!originalDisponible || !currentParticles.length}
+                title={!originalDisponible ? "La selección en el visor requiere la imagen original; también puedes usar la tabla." : "Clic, Enter o Espacio alternan la inclusión para exportar."}
+                onClick={() => {
+                  setModoInteraccion("seleccionar");
+                  setMostrarParticulas(true);
+                  if (vistaAnotada) { setModoImagen("original"); setTamanoImagen(null); }
+                }}
+                className={modoInteraccion === "seleccionar" ? "min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-4 py-2 text-xs font-semibold text-white" : "min-h-11 border border-[var(--line-strong)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold disabled:opacity-40"}>Seleccionar para exportación</button>
+            </div>
+            <p className="text-xs text-[var(--ink-soft)]">{modoInteraccion === "seleccionar"
+              ? "Clic, Enter o Espacio en una caja o máscara: incluir o quitar de la exportación."
+              : "Clic en una partícula: abrir su ficha para inspección."}</p>
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--line-strong)] bg-[var(--paper-soft)] px-4 py-3 text-xs sm:px-6" aria-label="Capas de detección">
             <label className="inline-flex min-h-9 cursor-pointer items-center gap-2">
@@ -699,13 +878,32 @@ export default function ReportePage({
               <output className="w-9 text-right font-semibold tabular-nums">{confianzaMinima} %</output>
             </label>
             <span className="text-[11px] text-[var(--ink-soft)]">
-              Casillas en verde · cajas y máscaras verificadas en ámbar. Los controles solo afectan la imagen, no la tabla ni los resultados exportados.
+              Casillas en verde · ✓ incluida para exportar · □ sin seleccionar · borde discontinuo: excluida del conteo · contorno blanco: inspección.
             </span>
           </div>
           {Boolean(selected.particulas.length) && mascarasDisponibles === 0 && <p
             className="border-b border-[var(--line)] bg-[var(--paper-soft)] px-4 py-2 text-xs text-[var(--ink-soft)] sm:px-6">
             Segmentación no disponible en esta imagen: el modelo de boxes devuelve cajas, no máscaras reales. Se muestran las cajas y sus porcentajes de confianza.
           </p>}
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--line)] bg-[var(--paper-soft)] px-4 py-3 sm:px-6"
+            aria-label="Selección para exportar de la imagen abierta">
+            <p className="mr-auto text-xs font-semibold text-[var(--petrol)]">
+              Exportar microplásticos: {seleccionadasImagen}/{currentParticles.length} de esta imagen
+            </p>
+            <button type="button" onClick={() => marcarImagenActual(true)}
+              disabled={!currentParticles.length || seleccionadasImagen === currentParticles.length}
+              className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold disabled:opacity-40">
+              Incluir todas de esta imagen
+            </button>
+            <button type="button" onClick={() => marcarImagenActual(false)}
+              disabled={seleccionadasImagen === 0}
+              className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold disabled:opacity-40">
+              Excluir todas de esta imagen
+            </button>
+            <p className="w-full text-[11px] text-[var(--ink-soft)]">
+              «Todas de esta imagen» incluye también las ocultas o excluidas. Los filtros del visor no cambian la selección para exportar.
+            </p>
+          </div>
           <div className="grid lg:grid-cols-[minmax(0,1fr)_290px]">
             <figure className="min-w-0 bg-[#182521]">
               <div className={zoom
@@ -758,38 +956,46 @@ export default function ReportePage({
                   className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Partículas detectadas" data-testid="capa-particulas">
                   {particulasVisor.map((particula) => {
                     const coordenadas = particula.bbox_xyxy;
-                    if (!bboxValida(coordenadas) || particula.id_particula === selectedParticle) return null;
+                    if (!bboxValida(coordenadas)) return null;
                     const asociacion = asignaciones.get(`${selected.id_analisis}-${particula.id_particula}`);
+                    const incluida = seleccionExportacion.has(claveExportacion(selected.id_analisis, particula.id_particula));
+                    const color = incluida ? "#47dce5" : asociacion === null ? "#b7b9b9" : "#f0bf5d";
                     const destacada = casillaFiltro === "TODAS" || (casillaFiltro === SIN_CASILLA
                       ? asociacion === null : asociacion === Number(casillaFiltro));
                     return <g key={particula.id_particula} opacity={destacada ? 1 : 0.25}
                       role="button" tabIndex={0}
-                      aria-label={`Seleccionar partícula #${particula.id_particula} en la imagen`}
+                      aria-label={`${modoInteraccion === "seleccionar" ? "Seleccionar" : "Inspeccionar"} partícula #${particula.id_particula} en la imagen`}
+                      aria-pressed={modoInteraccion === "seleccionar" ? incluida : undefined}
+                      data-exportacion={incluida ? "seleccionada" : "no-seleccionada"}
+                      data-conteo={idCasillaValido(asociacion) ? "contabilizada" : asociacion === null ? "excluida" : "sin-evaluacion"}
                       className="pointer-events-auto cursor-pointer focus:outline-2 focus:outline-offset-2 focus:outline-[#ffcf68]"
-                      onClick={() => seleccionarParticulaDelVisor(particula)}
+                      onClick={() => interactuarConParticula(particula)}
                       onKeyDown={(event) => {
                         if (event.key === "Enter" || event.key === " ") {
                           event.preventDefault();
-                          seleccionarParticulaDelVisor(particula);
+                          interactuarConParticula(particula);
                         }
                       }}>
-                      <title>{`Partícula #${particula.id_particula} · ${titleCase(particula.clase_n4)} · ${confianzaPorcentaje(particula) === null ? "Confianza no registrada" : porcentaje.format(confianzaPorcentaje(particula)!) + " %"}`}</title>
+                      <title>{`Partícula #${particula.id_particula} · ${incluida ? "Incluida en exportación" : "No seleccionada para exportación"} · ${asociacion === null ? "Excluida del conteo" : idCasillaValido(asociacion) ? "Contabilizada" : "Sin evaluación"} · ${titleCase(particula.clase_n4)} · ${confianzaPorcentaje(particula) === null ? "Confianza no registrada" : porcentaje.format(confianzaPorcentaje(particula)!) + " %"}`}</title>
                       <rect x={coordenadas[0]} y={coordenadas[1]}
                         width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
                         fill="transparent" stroke="none" pointerEvents="all" />
                       {mostrarMascaras && mascaraValida(particula.segmentacion_xy) &&
                         <polygon data-testid={`mascara-particula-${particula.id_particula}`}
                           points={particula.segmentacion_xy!.map((p) => p.join(",")).join(" ")}
-                          stroke="#e9a51c" strokeWidth={Math.max(1, tamanoImagen.ancho / 700)}
-                          fill="#e9a51c" fillOpacity="0.30" strokeLinejoin="round" />}
+                          stroke={color} strokeWidth={Math.max(1, tamanoImagen.ancho / 700)}
+                          fill={color} fillOpacity={incluida ? "0.35" : "0.15"} strokeLinejoin="round" />}
                       <rect data-overlay="bbox" x={coordenadas[0]} y={coordenadas[1]}
                         width={coordenadas[2] - coordenadas[0]} height={coordenadas[3] - coordenadas[1]}
-                        stroke={asociacion === null ? "#b7b9b9" : "#f0bf5d"}
+                        stroke={color}
                         strokeDasharray={asociacion === null ? "6 4" : undefined}
-                        strokeWidth={Math.max(1.5, tamanoImagen.ancho / 700)}
+                        strokeWidth={Math.max(incluida ? 3 : 1.5, tamanoImagen.ancho / 500)}
                         fill="none" />
-                      {mostrarConfianza && <EtiquetaConfianza particula={particula}
-                        posicion={posicionesEtiqueta.get(particula.id_particula)} />}
+                      <text aria-hidden="true" pointerEvents="none" x={Math.max(0, coordenadas[0])} y={Math.min(tamanoImagen.alto - 2, coordenadas[3])}
+                        fill={color} stroke="#182521" strokeWidth="2" paintOrder="stroke" fontWeight="bold"
+                        fontSize={Math.max(20, tamanoImagen.ancho / 45)}>{incluida ? "✓" : "□"}</text>
+                      {mostrarConfianza && <g pointerEvents="none"><EtiquetaConfianza particula={particula}
+                        posicion={posicionesEtiqueta.get(particula.id_particula)} seleccionada={particula.id_particula === selectedParticle} /></g>}
                     </g>;
                   })}
                 </svg>
@@ -800,14 +1006,12 @@ export default function ReportePage({
                   className="pointer-events-none absolute inset-0 h-full w-full"
                   aria-label={poligonoValido && mostrarMascaras ? "Contorno de segmentación seleccionado" : "Detección seleccionada"}>
                   {mostrarMascaras && poligonoValido &&
-                    <polygon data-testid={`mascara-particula-${marcada!.id_particula}`}
+                    <polygon
                       points={poligono!.map((p) => p.join(",")).join(" ")}
-                      stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)}
-                      strokeLinejoin="round" fill="#e9a51c" fillOpacity="0.30" />}
-                  <rect data-overlay="bbox" x={bbox[0]} y={bbox[1]} width={bbox[2] - bbox[0]} height={bbox[3] - bbox[1]}
-                    stroke="#e9a51c" strokeWidth={Math.max(2, tamanoImagen.ancho / 300)} fill="none" />
-                  {mostrarConfianza && <EtiquetaConfianza particula={marcada!}
-                    posicion={posicionesEtiqueta.get(marcada!.id_particula)} seleccionada />}
+                      stroke="#ffffff" strokeWidth={Math.max(2, tamanoImagen.ancho / 400)}
+                      strokeDasharray="3 3" strokeLinejoin="round" fill="none" />}
+                  <rect data-inspeccion="bbox" x={bbox[0]} y={bbox[1]} width={bbox[2] - bbox[0]} height={bbox[3] - bbox[1]}
+                    stroke="#ffffff" strokeDasharray="3 3" strokeWidth={Math.max(2, tamanoImagen.ancho / 400)} fill="none" />
                 </svg>
               )}
             </div>
@@ -888,8 +1092,14 @@ export default function ReportePage({
               </p>}
               {erroresSeleccion?.original && !anotadaDisponible && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-xs leading-relaxed text-[var(--coral)]">Tampoco fue posible cargar la imagen original. Comprueba el almacenamiento de archivos del servidor.</p>}
               {marcada && <div className="mt-5 space-y-3 border-t border-[var(--line-strong)] pt-4 text-sm">
-                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Partícula seleccionada</p>
+                <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--ink-soft)]">Partícula en inspección</p>
                 <p className="text-sm font-medium">Selección: #{marcada.id_particula} · {titleCase(marcada.clase_n4)} · Confianza {confianzaPorcentaje(marcada) === null ? "—" : `${porcentaje.format(confianzaPorcentaje(marcada)!)} %`}{!bboxSeleccionadaValida ? " · Sin coordenadas guardadas" : ""}</p>
+                <label className="inline-flex min-h-9 cursor-pointer items-center gap-2 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold">
+                  <input type="checkbox" className="h-4 w-4 accent-[var(--petrol)]"
+                    checked={seleccionExportacion.has(claveExportacion(selected.id_analisis, marcada.id_particula))}
+                    onChange={(event) => marcarDeteccion(selected.id_analisis, marcada.id_particula, event.target.checked)} />
+                  Incluir partícula #{marcada.id_particula} en exportación
+                </label>
                 <p className="text-xs text-[var(--ink-soft)]">Casilla: {(() => {
                   const id = asignaciones.get(`${selected.id_analisis}-${marcada.id_particula}`);
                   return idCasillaValido(id) && idsCasillasImagen.has(id)
@@ -950,7 +1160,21 @@ export default function ReportePage({
 
       <section aria-label="Registro técnico de detecciones" className="mt-10">
         <SeccionCabecera numeroSeccion="02 / REGISTRO" titulo="Detalle de detecciones"
-          descripcion="Partículas de la imagen abierta arriba, no del lote completo. Filtre por casilla o seleccione un identificador para localizarlo en la micrografía." />
+          descripcion="Partículas de la imagen abierta arriba. Marque las que desea exportar en CSV y PDF; la selección se conserva al navegar por las imágenes del lote." />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-x border-t border-[var(--line-strong)] bg-[var(--paper-soft)] px-4 py-3 sm:px-5" aria-label="Selector de detecciones para exportación">
+          <span className="mr-auto text-xs font-semibold text-[var(--petrol)]">
+            {idsSeleccionadosExportacion.length}/{totalExportacion} seleccionadas en todo el lote
+          </span>
+          <button type="button" onClick={() => marcarVisibles(true)}
+            disabled={!filtradas.length || seleccionVisiblesCompleta}
+            className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-medium disabled:opacity-40">Seleccionar filtradas de esta imagen</button>
+          <button type="button" onClick={() => marcarVisibles(false)}
+            disabled={!filtradas.some((p) => seleccionExportacion.has(claveExportacion(p.id_analisis, p.id_particula)))}
+            className="min-h-9 border border-[var(--line-strong)] bg-[var(--paper)] px-3 py-2 text-xs font-medium disabled:opacity-40">Deseleccionar filtradas</button>
+          <p className="w-full text-[11px] text-[var(--ink-soft)]">
+            «Filtradas» incluye las páginas de la imagen actual; cambiar la imagen, los filtros o la página no borra la selección.
+          </p>
+        </div>
         <div className="flex flex-wrap items-end justify-between gap-4 bg-[var(--paper-soft)] px-4 py-4 sm:px-5">
           <div>
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.13em] text-[var(--ink-soft)]">Resultados de la consulta</p>
@@ -1010,19 +1234,26 @@ export default function ReportePage({
         </p>
         <div role="region" aria-label="Tabla de detecciones; desplazamiento horizontal" tabIndex={0}
           className="overflow-x-auto border-x border-[var(--line)] focus-visible:outline-2 focus-visible:outline-[var(--petrol)]">
-          <table className="w-full min-w-[770px] border-collapse text-left">
+          <table className="w-full min-w-[830px] border-collapse text-left">
             <thead className="bg-[var(--paper-soft)]"><tr className="border-y border-[var(--line)]">
+              <th scope="col" className="px-3 py-4 text-left text-[10px] font-semibold text-[var(--ink-soft)]">Exportar</th>
               {["ID", "Imagen", "Forma", "Área (µm²*)", "Longitud de caja (µm*)", "Color RGB"].map((heading) =>
                 <th key={heading} scope="col" className="px-4 py-4 font-mono-sci text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--ink-soft)]">{heading}</th>
               )}
             </tr></thead>
             <tbody>
-              {!rows.length && <tr><td colSpan={6} className="px-5 py-12 text-center text-sm text-[var(--ink-soft)]">Sin detecciones para estos filtros.</td></tr>}
+              {!rows.length && <tr><td colSpan={7} className="px-5 py-12 text-center text-sm text-[var(--ink-soft)]">Sin detecciones para estos filtros.</td></tr>}
               {rows.map((particle) => <tr key={particle.id_analisis + "-" + particle.id_particula}
                 aria-selected={particle.id_particula === selectedParticle}
                 className={particle.id_particula === selectedParticle
                   ? "border-b border-[var(--line)] bg-amber-100 font-semibold text-[var(--ink)]"
                   : "border-b border-[var(--line)]/60 last:border-0 even:bg-[var(--paper-soft)]/50 hover:bg-[var(--paper-soft)]"}>
+                <td className="px-3 py-3">
+                  <input type="checkbox" className="h-4 w-4 cursor-pointer accent-[var(--petrol)]"
+                    aria-label={`Exportar partícula #${particle.id_particula} de imagen ${particle.imagen_indice + 1}`}
+                    checked={seleccionExportacion.has(claveExportacion(particle.id_analisis, particle.id_particula))}
+                    onChange={(event) => marcarDeteccion(particle.id_analisis, particle.id_particula, event.target.checked)} />
+                </td>
                 <td className="px-4 py-4"><button type="button" className="min-h-8 border-b border-[var(--petrol)] font-mono-sci text-xs font-semibold text-[var(--petrol)] hover:border-[var(--ink)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2" onClick={() => irADeteccion(particle.id_particula, particle.imagen_indice)} title="Localizar en imagen">#{particle.id_particula}</button>
                   {hayEvaluacionImagen && !idCasillaValido(asociacionDe(particle)) && <span className="block text-[10px] text-[var(--ink-soft)]">{asociacionDe(particle) === null ? "Excluida del conteo" : "Sin evaluación"}</span>}
                 </td>
@@ -1140,7 +1371,7 @@ export default function ReportePage({
             <p><strong className="font-semibold text-[var(--ink)]">Alcance.</strong> Las detecciones y clasificaciones son resultados del modelo de visión computacional; no constituyen confirmación química del material.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja, según los datos disponibles.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de píxeles de la máscara cuando se dispone de segmentación y, en otro caso, del recorte de caja, que puede incluir fondo.</p>
-            <p><strong className="font-semibold text-[var(--ink)]">Exportación CSV.</strong> El archivo reúne las detecciones de todas las imágenes del lote en las nueve columnas del formato de laboratorio. Longitud y ancho son aproximaciones de caja cuando existe escala; el volumen queda vacío sin medición 3D. Los archivos históricos pueden carecer del nombre original.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Exportaciones CSV y PDF.</strong> Las partículas elegidas se presentan en diez columnas y en los grupos Posición, Conteo y Morfología. Altura y diámetro son dimensiones aproximadas de caja cuando existe escala; sus equivalentes en mm se convierten desde µm. El volumen queda vacío si no se dispone de una medición 3D validada. Los archivos históricos pueden carecer del nombre original.</p>
           </div>
         </div>
       </section>

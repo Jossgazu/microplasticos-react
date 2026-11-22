@@ -790,6 +790,60 @@ export async function descargarReportePdf({ datasetId }: { datasetId: number }):
 }
 
 
+/** Exportación parcial: el servidor valida cada ID contra el dataset y el usuario autenticado. */
+export async function descargarSeleccionDataset({
+  datasetId, particulaIds, formato, archivo,
+}: {
+  datasetId: number;
+  particulaIds: number[];
+  formato: "csv" | "pdf";
+  archivo: MetadatosArchivoCsv;
+}): Promise<void> {
+  if (!Number.isSafeInteger(datasetId) || datasetId <= 0) {
+    throw new ApiError("El lote seleccionado no es válido.", 400);
+  }
+  if (!particulaIds.length || particulaIds.length > 10000 ||
+    particulaIds.some((id) => !Number.isSafeInteger(id) || id <= 0) ||
+    new Set(particulaIds).size !== particulaIds.length) {
+    throw new ApiError("Selecciona detecciones válidas y sin repetir antes de exportar.", 400);
+  }
+  const response = await fetchApi(`/datasets-analisis/${datasetId}/exportar/`, {
+    method: "POST",
+    cache: "no-store",
+    headers: { Accept: formato === "pdf" ? "application/pdf" : "text/csv" },
+    body: JSON.stringify({ formato, particula_ids: particulaIds }),
+  });
+  if (!response.ok) {
+    const payload = await leerPayload(response);
+    throw new ApiError(mensajeDeError(payload, response.status), response.status);
+  }
+  const contentType = response.headers.get("Content-Type")?.toLowerCase() || "";
+  if (!(formato === "pdf" ? contentType.startsWith("application/pdf") : contentType.startsWith("text/csv"))) {
+    throw new ApiError("El servidor no devolvió el tipo de archivo solicitado.", 502);
+  }
+  const blob = await response.blob();
+  if (!blob.size) throw new ApiError("El servidor devolvió un archivo vacío.", 502);
+  const recibido = response.headers.get("Content-Disposition")?.match(/\bfilename="([^"]+)"/i)?.[1];
+  const csvValido = /^microplastscan_[a-z0-9_-]+_seleccion-\d+\.csv$/i;
+  const pdfValido = /^(?:microplastscan_[a-z0-9_-]+_seleccion-\d+|microplastscan-reporte-[a-z0-9_-]+(?:-dataset-\d+)?(?:-seleccion-\d+)?)\.pdf$/i;
+  const nombreAlternativo = formato === "csv"
+    ? nombreArchivoResultadosCsv(archivo).replace(/\.csv$/, `_seleccion-${particulaIds.length}.csv`)
+    : `microplastscan-dataset-${datasetId}-seleccion-${particulaIds.length}.pdf`;
+  const nombre = recibido && (formato === "csv" ? csvValido : pdfValido).test(recibido)
+    ? recibido : nombreAlternativo;
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  try {
+    anchor.href = url;
+    anchor.download = nombre;
+    document.body.appendChild(anchor);
+    anchor.click();
+  } finally {
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 export type DatasetVersion = {
   id_dataset: number;
   nombre: string;
