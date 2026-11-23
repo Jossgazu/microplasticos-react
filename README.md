@@ -19,7 +19,7 @@ El frontend envía una imagen por vez. Si una subida obtiene 502/504, no la vuel
 ## Flujo disponible
 
 - Registro e inicio de sesión con JWT, renovación automática y cierre de sesión con blacklist.
-- Registro persistente de muestras y carga de hasta 20 imágenes JPEG, PNG o WebP.
+- Registro persistente de muestras y carga de hasta 100 imágenes JPEG, PNG o WebP por lote.
 - Inferencia real secuencial, estados por archivo, reintento de errores y reporte consolidado del lote.
 - Historial con filtros, detalle por partícula, imágenes anotadas, impresión/PDF y exportación CSV autenticada.
 - Administración de cuentas, datasets ZIP YOLO y trabajos de reentrenamiento para usuarios con rol `ADMINISTRADOR`.

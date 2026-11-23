@@ -75,7 +75,7 @@ export default function HistorialPage({ onOpenAnalysis, onOpenGroup }: Props) {
         eyebrow="Historial de análisis"
         title="Tus datasets"
         accent="de análisis"
-        description="Cada carga crea un dataset independiente de hasta 20 imágenes; una misma muestra puede tener varios lotes."
+        description="Cada carga crea un dataset independiente de hasta 100 imágenes; una misma muestra puede tener varios lotes."
         actions={<button type="button" onClick={() => void exportCsv()} disabled={exporting} className={btnGhost}>{exporting ? "Generando…" : exported ? "CSV descargado ✓" : "Exportar análisis CSV"}</button>}
       />
 

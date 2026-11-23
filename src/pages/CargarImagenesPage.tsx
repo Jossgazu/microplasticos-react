@@ -22,7 +22,7 @@ type Props = {
   onNewBatch?: () => void;
 };
 
-const MAX_FILES = 20;
+const MAX_FILES = 100;
 const MAX_MB = 10;
 // El backend mantiene este valor de compatibilidad; YOLO no utiliza canal_led
 // para la inferencia ni lo detecta a partir de la imagen.
@@ -35,7 +35,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
 
   const addFiles = (files: FileList | File[]) => {
     setError("");
-    const valid: UploadedImage[] = [];
+    const merged = [...images];
     for (const file of Array.from(files)) {
       if (!/^image\/(png|jpe?g|webp)$/.test(file.type)) {
         setError(`«${file.name}» no es JPEG, PNG o WebP y fue descartado.`);
@@ -45,23 +45,19 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
         setError(`«${file.name}» supera los ${MAX_MB} MB y fue descartado.`);
         continue;
       }
-      valid.push({
-        id: `${file.name}-${file.size}-${file.lastModified}`,
+      const id = `${file.name}-${file.size}-${file.lastModified}`;
+      if (merged.some((image) => image.id === id)) continue;
+      if (merged.length >= MAX_FILES) {
+        setError(`Límite de ${MAX_FILES} imágenes por lote alcanzado.`);
+        break;
+      }
+      merged.push({
+        id,
         file,
         name: file.name,
         size: file.size,
         preview: URL.createObjectURL(file),
       });
-    }
-    const merged = [...images];
-    for (const image of valid) {
-      if (merged.length >= MAX_FILES) {
-        URL.revokeObjectURL(image.preview);
-        setError(`Límite de ${MAX_FILES} imágenes por lote alcanzado.`);
-        continue;
-      }
-      if (merged.some((item) => item.id === image.id)) URL.revokeObjectURL(image.preview);
-      else merged.push(image);
     }
     onImagesChange(merged);
   };
@@ -79,6 +75,10 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
     }
     if (images.length === 0) {
       setError("Carga al menos una imagen para iniciar el análisis.");
+      return;
+    }
+    if (images.length > MAX_FILES) {
+      setError(`El lote no puede superar las ${MAX_FILES} imágenes.`);
       return;
     }
     setError("");
@@ -154,7 +154,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
           <ul className="mt-4 grid grid-cols-2 gap-4 sm:grid-cols-4 md:grid-cols-5">
             {images.map((image) => (
               <li key={image.id} className="group relative border border-[var(--line-strong)]">
-                <img src={image.preview} alt={image.name} className="aspect-square w-full object-cover" />
+                <img src={image.preview} alt={image.name} loading="lazy" decoding="async" className="aspect-square w-full object-cover" />
                 <button
                   type="button"
                   onClick={() => removeImage(image.id)}
@@ -195,7 +195,7 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
         </button>
       </div>
       <p className="mt-4 text-right text-xs italic text-[var(--ink-soft)]/80">
-        El lote enviará hasta tres imágenes simultáneamente y consultará el estado de cada análisis hasta finalizar.
+        El lote enviará las imágenes de una en una para evitar saturar el servidor y consultará el estado de cada análisis hasta finalizar.
       </p>
     </div>
   );
