@@ -17,7 +17,7 @@ const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 const porcentaje = new Intl.NumberFormat("es-PE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
 type ModoInteraccion = "inspeccionar" | "seleccionar";
-type ExportacionEnCurso = "csv-seleccion" | "pdf-seleccion" | "csv-completo" | "pdf-completo";
+type ExportacionEnCurso = "csv-seleccion" | "pdf-seleccion" | "pdf-completo";
 const SIN_CASILLA = "SIN_CASILLA";
 const claveExportacion = (analisisId: number, particulaId: number): `${number}-${number}` => `${analisisId}-${particulaId}`;
 
@@ -338,7 +338,7 @@ export default function ReportePage({
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
-  // Selección PERSONALIZADA: empieza vacía. La descarga completa no depende de ella.
+  // Todas las partículas se incluyen al cargar; después solo cambia por acciones del usuario.
   const [seleccionExportacion, setSeleccionExportacion] = useState<Set<string>>(() => new Set());
   const [modoInteraccion, setModoInteraccion] = useState<ModoInteraccion>("inspeccionar");
   const [mostrarRevisionExportacion, setMostrarRevisionExportacion] = useState(false);
@@ -397,8 +397,10 @@ export default function ReportePage({
       .then((response) => {
         if (active) {
           setDetails(response.details);
-          // No elegir detecciones ocultas sin una acción expresa del usuario.
-          setSeleccionExportacion(new Set());
+          // La exportación CSV comienza con TODAS las detecciones incluidas,
+          // también las no contabilizadas por casillas; el usuario puede excluirlas.
+          setSeleccionExportacion(new Set(response.details.flatMap((analisis) =>
+            analisis.particulas.map((particula) => claveExportacion(analisis.id_analisis, particula.id_particula)))));
           setDataset(response.dataset);
           setLoadedDatasetId(response.datasetId);
           const primera = response.details[0];
@@ -418,7 +420,9 @@ export default function ReportePage({
     .filter((particula) => seleccionExportacion.has(claveExportacion(particula.id_analisis, particula.id_particula)));
   const idsSeleccionadosExportacion = [...new Set(particulasSeleccionadasExportacion.map((particula) => particula.id_particula))];
   const totalExportacion = particles.length;
-  const seleccionCompleta = totalExportacion > 0 && idsSeleccionadosExportacion.length === totalExportacion;
+  // Contar filas por (análisis, partícula), no solo IDs sin contexto de imagen.
+  const cantidadSeleccionadas = particulasSeleccionadasExportacion.length;
+  const seleccionCompleta = totalExportacion > 0 && cantidadSeleccionadas === totalExportacion;
   const asignaciones = useMemo(() => new Map(details.flatMap((analisis) =>
     analisis.particulas.map((particula) => [
       `${analisis.id_analisis}-${particula.id_particula}`, casillaContabilizada(particula, analisis),
@@ -571,10 +575,18 @@ export default function ReportePage({
 
   async function exportar(formato: "csv" | "pdf", alcance: "seleccion" | "completo") {
     if (exporting || (alcance === "seleccion" && !idsSeleccionadosExportacion.length)) return;
-    setExporting(`${formato}-${alcance}`);
+    setExporting(formato === "csv" ? "csv-seleccion" : `pdf-${alcance}`);
     setError("");
     try {
-      if (alcance === "seleccion") {
+      if (formato === "csv" && seleccionCompleta) {
+        // Todo marcado: conservar la exportación GET de lote completo y evitar
+        // enviar miles de identificadores en el POST limitado a 10 000.
+        await descargarResultadosCsv({
+          analisisIds: details.map((item) => item.id_analisis), formato: "laboratorio",
+          archivo: { codigoMuestra: first.muestra.codigo, datasetId: loadedDatasetId,
+            fechaColecta: first.muestra.fecha_colecta },
+        });
+      } else if (alcance === "seleccion") {
         if (!loadedDatasetId) throw new ApiError("La exportación de la selección requiere un dataset identificado.", 400);
         await descargarSeleccionDataset({
           datasetId: loadedDatasetId,
@@ -586,12 +598,6 @@ export default function ReportePage({
       } else if (formato === "pdf") {
         if (!loadedDatasetId) throw new ApiError("Este reporte no está vinculado a un dataset verificable.");
         await descargarReportePdf({ datasetId: loadedDatasetId });
-      } else {
-        await descargarResultadosCsv({
-          analisisIds: details.map((item) => item.id_analisis), formato: "laboratorio",
-          archivo: { codigoMuestra: first.muestra.codigo, datasetId: loadedDatasetId,
-            fechaColecta: first.muestra.fecha_colecta },
-        });
       }
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : `No se pudo descargar el ${formato.toUpperCase()}.`);
@@ -685,13 +691,8 @@ export default function ReportePage({
             </p>
             {dataset?.nombre && <p className="mt-3 text-sm"><span className="text-[var(--ink-soft)]">Nombre del dataset:</span> {dataset.nombre}</p>}
           </div>
-          <div className="flex flex-wrap items-end gap-2 lg:max-w-sm lg:justify-end" aria-label="Exportaciones completas del informe">
-            <p className="w-full text-xs font-semibold lg:text-right">Descargar lote completo · {totalExportacion} detecciones</p>
-            <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
-              disabled={Boolean(exporting) || !totalExportacion} onClick={() => void exportar("csv", "completo")}
-              title="Formato de laboratorio de 10 columnas: Línea, Cuadrado, Cantidad, Tipo, Color, altura y diámetro en µm y mm y volumen cuando exista medición 3D.">
-              {exporting === "csv-completo" ? "Exportando CSV completo…" : "CSV completo"}
-            </button>
+          <div className="flex flex-wrap items-end gap-2 lg:max-w-sm lg:justify-end" aria-label="Exportación completa del informe">
+            <p className="w-full text-xs font-semibold lg:text-right">Informe completo · {totalExportacion} detecciones</p>
             <button type="button" className="min-h-11 border border-[var(--petrol)] bg-[var(--petrol)] px-5 py-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--petrol-deep)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
               disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportar("pdf", "completo")}>
               {exporting === "pdf-completo" ? "Exportando PDF completo…" : "PDF completo"}
@@ -728,17 +729,18 @@ export default function ReportePage({
       <section aria-label="Selección personalizada para exportar" className="mt-8 border-2 border-[var(--petrol)] bg-[var(--paper-soft)] p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div aria-label="Estado de selección para exportar">
-            <h2 className="font-display text-2xl">Selección para exportación</h2>
+            <h2 className="font-display text-2xl">Partículas para exportación</h2>
             <p role="status" aria-live="polite" className="mt-2 text-sm font-semibold text-[var(--petrol)]">
-              {idsSeleccionadosExportacion.length} de {totalExportacion} detecciones seleccionadas para exportación
+              {cantidadSeleccionadas} de {totalExportacion} detecciones seleccionadas para exportación
             </p>
-            <p className="mt-1 text-xs text-[var(--ink-soft)]">Formato laboratorio de 10 columnas · CSV y PDF con los IDs elegidos.</p>
+            <p className="mt-1 text-xs text-[var(--ink-soft)]">Todas empiezan marcadas. Desmarca las que no deben aparecer en el CSV; la selección también sirve para el PDF parcial.</p>
           </div>
           <div className="flex flex-wrap gap-2" aria-label="Exportar selección personalizada">
-            <button type="button" disabled={Boolean(exporting) || !loadedDatasetId || !idsSeleccionadosExportacion.length}
+            <button type="button" disabled={Boolean(exporting) || !idsSeleccionadosExportacion.length || (!seleccionCompleta && !loadedDatasetId)}
               onClick={() => void exportar("csv", "seleccion")}
+              title="Exporta las partículas marcadas en formato laboratorio de 10 columnas. Si están todas marcadas, descarga el lote completo."
               className="min-h-11 border border-[var(--petrol)] bg-[var(--paper)] px-4 py-3 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-40">
-              {exporting === "csv-seleccion" ? "Exportando CSV de selección…" : "CSV de selección"}
+              {exporting === "csv-seleccion" ? "Exportando CSV…" : "Exportar CSV"}
             </button>
             <button type="button" disabled={Boolean(exporting) || !loadedDatasetId || !idsSeleccionadosExportacion.length}
               onClick={() => void exportar("pdf", "seleccion")}
@@ -763,16 +765,16 @@ export default function ReportePage({
         <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">
           «Todas del lote» incluye detecciones excluidas u ocultas. «Solo contabilizadas» reemplaza la selección por las que cumplen la regla del 50 % en todo el lote.
         </p>
-        {!idsSeleccionadosExportacion.length && <p className="mt-3 text-xs">Aún no hay partículas seleccionadas. Márcalas en el visor o en la tabla; la descarga completa está disponible arriba.</p>}
-        {!loadedDatasetId && <p className="mt-3 text-xs">La descarga de una selección requiere un dataset identificado.</p>}
+        {!idsSeleccionadosExportacion.length && <p className="mt-3 text-xs">No hay partículas marcadas. Selecciona al menos una para descargar un CSV o usa «Seleccionar todas del lote» para restaurarlas.</p>}
+        {!loadedDatasetId && !seleccionCompleta && <p className="mt-3 text-xs">El CSV parcial y el PDF de selección requieren un dataset identificado; con todas marcadas se permite el CSV completo.</p>}
         {Boolean(seleccionadasExcluidas || seleccionadasSinEvaluar) && <p role="status" className="mt-3 border-l-4 border-[var(--ochre)] pl-3 text-xs" aria-label="Advertencias de selección para exportar">
-          La selección incluye {seleccionadasExcluidas} excluidas del conteo por la regla del 50 % y {seleccionadasSinEvaluar} sin evaluación verificable. Se exportarán porque las has elegido.
+          Entre las marcadas hay {seleccionadasExcluidas} excluidas del conteo por la regla del 50 % y {seleccionadasSinEvaluar} sin evaluación verificable. Se incluirán en el CSV mientras estén marcadas; puedes desmarcarlas desde «Revisar selección».
         </p>}
         {Boolean(seleccionadasOcultasTabla || seleccionadasOcultasVisor) && <p className="mt-3 text-xs" aria-label="Seleccionadas ocultas en la imagen abierta">
           En la imagen abierta: {seleccionadasOcultasTabla} seleccionadas ocultas por los filtros de la tabla y {seleccionadasOcultasVisor} ocultas en el visor. Revisa sus IDs o usa «Ver partícula» para localizarlas.
         </p>}
-        {idsSeleccionadosExportacion.length > seleccionadasImagen && <p className="mt-2 text-xs text-[var(--ink-soft)]">
-          {idsSeleccionadosExportacion.length - seleccionadasImagen} seleccionadas en otras imágenes del lote.
+        {cantidadSeleccionadas > seleccionadasImagen && <p className="mt-2 text-xs text-[var(--ink-soft)]">
+          {cantidadSeleccionadas - seleccionadasImagen} seleccionadas en otras imágenes del lote.
         </p>}
         {mostrarRevisionExportacion && <section id="revision-exportacion" aria-label="Revisión de selección para exportar" className="mt-4 max-h-[32rem] space-y-4 overflow-y-auto border-t border-[var(--line-strong)] pt-4">
           {!seleccionPorImagen.length && <p className="text-sm">La selección está vacía.</p>}
@@ -1160,10 +1162,10 @@ export default function ReportePage({
 
       <section aria-label="Registro técnico de detecciones" className="mt-10">
         <SeccionCabecera numeroSeccion="02 / REGISTRO" titulo="Detalle de detecciones"
-          descripcion="Partículas de la imagen abierta arriba. Marque las que desea exportar en CSV y PDF; la selección se conserva al navegar por las imágenes del lote." />
+          descripcion="Partículas de la imagen abierta arriba. Todas están marcadas inicialmente; desmarque las que no desea exportar en CSV y PDF. La selección se conserva al navegar por el lote." />
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-x border-t border-[var(--line-strong)] bg-[var(--paper-soft)] px-4 py-3 sm:px-5" aria-label="Selector de detecciones para exportación">
           <span className="mr-auto text-xs font-semibold text-[var(--petrol)]">
-            {idsSeleccionadosExportacion.length}/{totalExportacion} seleccionadas en todo el lote
+            {cantidadSeleccionadas}/{totalExportacion} seleccionadas en todo el lote
           </span>
           <button type="button" onClick={() => marcarVisibles(true)}
             disabled={!filtradas.length || seleccionVisiblesCompleta}
