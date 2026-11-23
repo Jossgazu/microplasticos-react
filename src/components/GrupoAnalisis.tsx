@@ -117,7 +117,7 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
     setErrorReporte("");
     try {
       // Reutiliza el mismo QueryKey que la vista de imágenes: un click en
-      // "Ver reporte" no obliga a desplegar las 20 miniaturas primero.
+      // "Ver reporte" no obliga a desplegar las miniaturas de todo el lote primero.
       const datos = detail ?? await queryClient.fetchQuery({
         queryKey: [...DATASET_QUERY_KEY, "detalle", usuario, admin, dataset.id_dataset, revision],
         queryFn: () => obtenerDatasetAnalisis(dataset.id_dataset, admin),

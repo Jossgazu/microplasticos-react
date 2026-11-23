@@ -34,6 +34,7 @@ describe("historial y exportación CP-08 web", () => {
   it("lista datasets, navega a detalle y aplica filtros al hook", () => {
     const onOpenAnalysis = vi.fn(); const onOpenGroup = vi.fn();
     const { container } = render(<HistorialPage onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />);
+    expect(screen.getByText(/hasta 100 imágenes/)).toBeTruthy();
     expect(screen.getByText("QA-001")).toBeTruthy();
     const dates = container.querySelectorAll('input[type="date"]');
     fireEvent.change(dates[0], { target: { value: "2026-11-01" } });

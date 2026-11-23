@@ -128,6 +128,19 @@ afterEach(() => {
 });
 
 describe("ProgresoPage — envíos y reanudación segura", () => {
+  it("envía un lote de 100 imágenes sin omitir registros y completa su progreso", async () => {
+    const app = setup({ fileCount: 100 });
+    await waitFor(() => expect(ejecutar).toHaveBeenCalledTimes(100), { timeout: 20000 });
+    await waitFor(() => expect(screen.getByText("Progreso del lote: 100 de 100 imágenes")).toBeTruthy(),
+      { timeout: 20000 });
+    await waitFor(() => expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("100"),
+      { timeout: 20000 });
+    expect(ejecutar.mock.calls.map((call) => call[1])).toEqual(app.images.map((image) => image.file));
+    expect(app.onComplete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Ver reporte (100)" }));
+    expect(app.onComplete).toHaveBeenCalledWith(737);
+  });
+
   it("solo permite crear otro dataset de la misma muestra al finalizar el lote actual", async () => {
     const pending = deferred<Analisis>();
     ejecutar.mockReturnValueOnce(pending.promise);

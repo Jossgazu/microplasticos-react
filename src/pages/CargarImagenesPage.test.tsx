@@ -54,18 +54,31 @@ describe("carga y validación de micrografías", () => {
     const file = new File(["png"], "micro.png", { type: "image/png", lastModified: 100 });
     fireEvent.change(app.input, { target: { files: [file, file] } });
     expect(app.getImages()).toHaveLength(1);
-    expect(screen.getByText("1 de 20 imágenes en el lote")).toBeTruthy();
+    expect(screen.getByText("1 de 100 imágenes en el lote")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Quitar micro.png" }));
     expect(app.getImages()).toHaveLength(0);
     expect(URL.revokeObjectURL).toHaveBeenCalled();
   });
 
-  it("limita a 20 archivos y lanza análisis sólo con muestra persistida", () => {
+  it("admite 100 imágenes y rechaza la 101 sin crear una previsualización innecesaria", () => {
     const app = setup();
-    const files = Array.from({ length: 21 }, (_, i) => new File([String(i)], `micro_${i}.png`, { type: "image/png" }));
+    const files = Array.from({ length: 101 }, (_, i) => new File([String(i)], `micro_${i}.png`, { type: "image/png" }));
     fireEvent.change(app.input, { target: { files } });
-    expect(app.getImages()).toHaveLength(20);
-    expect(screen.getByRole("alert").textContent).toContain("Límite de 20");
+    expect(app.getImages()).toHaveLength(100);
+    expect(screen.getByText("100 de 100 imágenes en el lote")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Límite de 100");
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(100);
+    expect(screen.queryByRole("button", { name: "Agregar más imágenes" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Quitar micro_0.png" }));
+    expect(app.getImages()).toHaveLength(99);
+    fireEvent.change(app.input, { target: { files: [files[100]] } });
+    expect(app.getImages()).toHaveLength(100);
+    expect(app.getImages().some((image) => image.name === "micro_100.png")).toBe(true);
+    // La misma imagen no se vuelve a añadir ni consume memoria para otra preview.
+    fireEvent.change(app.input, { target: { files: [files[100]] } });
+    expect(app.getImages()).toHaveLength(100);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(101);
     fireEvent.click(screen.getByRole("button", { name: "Iniciar análisis real" }));
     expect(app.onStart).toHaveBeenCalledWith("BLANCO");
     fireEvent.click(screen.getByRole("button", { name: "Volver a datos de muestra" }));

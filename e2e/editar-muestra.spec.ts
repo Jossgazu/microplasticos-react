@@ -120,7 +120,7 @@ test("Volver a datos: edita la muestra real vía PATCH, mantiene archivos y no d
     latitud: -16.42, longitud: -71.55, observaciones: "Colecta revisada",
   });
   await expect(page.getByText(imagen, { exact: true })).toBeVisible();
-  await expect(page.getByText("1 de 20 imágenes en el lote")).toBeVisible();
+  await expect(page.getByText("1 de 100 imágenes en el lote")).toBeVisible();
 
   await page.goBack();
   await expect(page).toHaveURL(/\/nueva-muestra$/);

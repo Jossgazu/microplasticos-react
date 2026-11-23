@@ -46,6 +46,7 @@ describe("formulario de muestra", () => {
     expect(screen.getByText("Datos de la muestra")).toBeTruthy();
     expect(screen.getByText("Imágenes del lote")).toBeTruthy();
     expect(screen.getByText(/La misma muestra puede tener varios lotes de imágenes/)).toBeTruthy();
+    expect(screen.getByText(/hasta 100 micrografías/)).toBeTruthy();
   });
   it("impide guardar datos obligatorios vacíos y coordenadas fuera de rango", () => {
     const view = setup();
