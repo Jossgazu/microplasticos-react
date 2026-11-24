@@ -336,6 +336,30 @@ describe("API: permisos, sesión y archivos privados", () => {
     expect(dimensionesFuente(blob)).toEqual({ ancho: 4000, alto: 3000 });
   });
 
+  it("recupera únicamente WebP derivados con MIME genérico y conserva dimensiones fuente", async () => {
+    // jsdom no implementa Blob.arrayBuffer; usar el Blob nativo de Node
+    // como en un navegador moderno para comprobar el contrato binario.
+    const { Blob: NodeBlob } = await import("node:buffer");
+    vi.stubGlobal("Blob", NodeBlob);
+    const url = "/api/v1/private-media/analisis/5/original/thumb/";
+    const webp = Uint8Array.from(atob("UklGRh4AAABXRUJQVlA4TBEAAAAvA4AAAAfQ7na3u/+BiOh/AAA="), c => c.charCodeAt(0));
+    const respuesta = (bytes: BodyInit) => new Response(bytes, {
+      status: 200, headers: { "Content-Type": "application/octet-stream", "X-Image-Width": "4000", "X-Image-Height": "3000" },
+    });
+    fetchMock().mockResolvedValueOnce(respuesta(webp));
+    const blob = await descargarImagenProtegida(url);
+    const { dimensionesFuente } = await import("./variantesImagen");
+    expect(blob.type).toBe("image/webp");
+    expect(dimensionesFuente(blob)).toEqual({ ancho: 4000, alto: 3000 });
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(webp);
+    for (const bytes of ["<html>error</html>", '{"error":true}', webp.slice(0, 16)]) {
+      fetchMock().mockResolvedValueOnce(respuesta(bytes));
+      await expect(descargarImagenProtegida(url)).rejects.toMatchObject({ status: 502 });
+    }
+    fetchMock().mockResolvedValueOnce(respuesta(webp));
+    await expect(descargarImagenProtegida("/api/v1/private-media/analisis/5/original/")).rejects.toMatchObject({ status: 502 });
+  });
+
   it("rechaza enlaces administrativos externos antes de adjuntar un token de acceso", async () => {
     await expect(descargarArchivoAdministrativoSeguro("https://evil.example/api/v1/private-media/datasets/3/archivo/", "archivo.zip"))
       .rejects.toMatchObject({ status: 400 });

@@ -145,4 +145,16 @@ describe("imágenes privadas: Blob autenticado y limpieza segura", () => {
     await screen.findByRole("img", { name: "Vista original" });
     expect(descargar.mock.calls.map(([src]) => src)).toEqual(["/preview/", "/original/"]);
   });
+
+  it("reintenta un preview pendiente sin solicitar el original ni marcarlo como fallido", async () => {
+    const blob = new Blob(["preview"], { type: "image/webp" });
+    registrarDimensiones(blob, 3600, 2400);
+    descargar.mockRejectedValueOnce({ status: 202 }).mockResolvedValueOnce(blob);
+    const onError = vi.fn();
+    render(<ImagenProtegida src="/original/" previewSrc="/preview/" alt="Vista pendiente" onError={onError} />);
+    const img = await screen.findByRole("img", { name: "Vista pendiente" }, { timeout: 4000 });
+    expect(img.getAttribute("data-source-width")).toBe("3600");
+    expect(descargar.mock.calls.map(([src]) => src)).toEqual(["/preview/", "/preview/"]);
+    expect(onError).not.toHaveBeenCalled();
+  }, 6000);
 });

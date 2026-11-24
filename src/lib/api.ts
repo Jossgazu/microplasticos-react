@@ -476,9 +476,23 @@ export async function descargarImagenProtegida(url: string, signal?: AbortSignal
   const response = await fetchApi(recurso, { signal, cache: "no-store", headers: { Accept: "*/*" } });
   if (response.status === 202) throw new ApiError("Vista previa en preparación.", 202);
   if (!response.ok) throw new ApiError("No tienes acceso a la imagen o el archivo no existe.", response.status);
-  const tipo = response.headers.get("Content-Type") || "";
-  if (!tipo.toLowerCase().startsWith("image/")) throw new ApiError("El servidor no devolvió un archivo de imagen.", 502);
-  const blob = await response.blob();
+  const tipo = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+  const webpSinMime = tipo === "application/octet-stream" && /\/(thumb|preview)\/$/.test(recurso);
+  if (!tipo.startsWith("image/") && !webpSinMime) throw new ApiError("El servidor no devolvió un archivo de imagen.", 502);
+  let blob: Blob;
+  if (webpSinMime) {
+    // Compatibilidad acotada con proxies anteriores: comprobar el contenedor
+    // RIFF/WebP, su longitud declarada y el primer chunk antes de tiparlo.
+    const bytes = await response.arrayBuffer();
+    const firma = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 16));
+    const ascii = (inicio: number, fin: number) => String.fromCharCode(...firma.slice(inicio, fin));
+    if (firma.length !== 16 || ascii(0, 4) !== "RIFF" || ascii(8, 12) !== "WEBP" ||
+        new DataView(bytes).getUint32(4, true) + 8 !== bytes.byteLength ||
+        !["VP8 ", "VP8L", "VP8X"].includes(ascii(12, 16))) {
+      throw new ApiError("El servidor no devolvió un archivo WebP válido.", 502);
+    }
+    blob = new Blob([bytes], { type: "image/webp" });
+  } else blob = await response.blob();
   registrarDimensiones(blob, Number(response.headers.get("X-Image-Width")), Number(response.headers.get("X-Image-Height")));
   return blob;
 }

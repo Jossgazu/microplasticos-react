@@ -16,6 +16,9 @@ const lotePath = `/api/v1/datasets-analisis/${datasetId}/reporte/`;
 const exportPath = `/api/v1/datasets-analisis/${datasetId}/exportar/`;
 const sourceWidth = 4000;
 const sourceHeight = 3000;
+// WebP reales lossless de 400x300 y 1200x900 (raster uniforme sintético).
+const webpThumb = Buffer.from("UklGRigAAABXRUJQVlA4TBwAAAAvj8FKAAfQ7na3u/8BAUnS//9kRP8z/vOf/2cK", "base64");
+const webpPreview = Buffer.from("UklGRlAAAABXRUJQVlA4TEMAAAAvr8TgAAfQ7na3u/8BAEX6/58i+p/63//+97///e9///vf//73v//973//+9///ve///3vf//73//+97///e9//9sNAA==", "base64");
 
 function fixture(total: number) {
   const details = Array.from({ length: total }, (_, index) => {
@@ -82,9 +85,10 @@ for (const total of [1, 20, 100]) {
         const width = variant === "thumb" ? 400 : variant === "preview" ? 1200 : sourceWidth;
         try {
           await route.fulfill({
-            status: 200, contentType: "image/svg+xml",
+            status: 200, contentType: variant ? (total === 100 ? "application/octet-stream" : "image/webp") : "image/svg+xml",
             headers: { "X-Image-Width": String(sourceWidth), "X-Image-Height": String(sourceHeight) },
-            body: `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width * 3 / 4}"><rect width="100%" height="100%" fill="#ddd"/></svg>`,
+            body: variant === "thumb" ? webpThumb : variant === "preview" ? webpPreview :
+              `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${width * 3 / 4}"><rect width="100%" height="100%" fill="#ddd"/></svg>`,
           });
           mediaCompleted++;
         } catch {
