@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PastelColores } from "../components/ReportCharts";
 import { BarrasPorImagen, MapaCalorCasillas, TamanosPorMorfologia } from "../components/GraficosCientificos";
+import { CoberturaMediciones, DistribucionAcumulada } from "../components/GraficosCobertura";
 import ImagenProtegida from "../components/ImagenProtegida";
 import ViewSkeleton from "../components/ViewSkeleton";
 import {
@@ -1310,7 +1311,7 @@ export default function ReportePage({
 
       <section className="mt-14" aria-label="Análisis científico del lote">
         <SeccionCabecera numeroSeccion="04 / CARACTERIZACIÓN" titulo="Distribución de partículas del lote"
-          descripcion={`Tres gráficos principales de cantidad, tamaño y localización en casillas, más la distribución cromática complementaria. ${alcanceGraficos}. La selección del visor no modifica las estadísticas.`} />
+          descripcion={`Gráficos de cantidad, tamaño, cobertura de mediciones, distribución acumulada y localización en casillas, más la distribución cromática complementaria. ${alcanceGraficos}. La selección del visor no modifica las estadísticas.`} />
         <div className="space-y-6">
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 01 / Abundancia observada</p>
@@ -1337,7 +1338,21 @@ export default function ReportePage({
             </div>
           </section>
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
-            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Localización en el lote</p>
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Calidad de mediciones</p>
+            <h3 className="mt-2 font-display text-2xl">Cobertura de mediciones</h3>
+            <div className="mt-5 border-t border-[var(--line)] pt-4">
+              <CoberturaMediciones grupos={estadisticas.tamanos} />
+            </div>
+          </section>
+          <section className="border border-[var(--line-strong)] p-4 sm:p-6">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 04 / Distribución dimensional acumulada</p>
+            <h3 className="mt-2 font-display text-2xl">Distribución acumulada (ECDF)</h3>
+            <div className="mt-5 border-t border-[var(--line)] pt-4">
+              <DistribucionAcumulada grupos={estadisticas.tamanos} />
+            </div>
+          </section>
+          <section className="border border-[var(--line-strong)] p-4 sm:p-6">
+            <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 05 / Localización en el lote</p>
             <h3 className="mt-2 font-display text-2xl">Mapa de calor por imagen y casilla</h3>
             <div className="mt-5 border-t border-[var(--line)] pt-4">
               <MapaCalorCasillas imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />

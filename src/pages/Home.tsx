@@ -338,11 +338,7 @@ export default function Home() {
         onNavigate={navigateTo} onStart={(selectedChannel) => void startBatch(selectedChannel)}
         starting={startingBatch} onNewBatch={startNewBatch} />}
       {view === "progreso" && <ProgresoPage sample={sample} images={images} channel={channel}
-        onComplete={openGroup} onNavigate={navigateTo}
-        onNewBatch={() => {
-          startNewBatch();
-          void navigate({ to: "/cargar-imagenes" });
-        }} />}
+        onComplete={openGroup} onNavigate={navigateTo} />}
       {view === "reporte" && <ReportePage datasetId={datasetId} analysisIds={analysisIds} admin={isAdmin} />}
       {view === "historial" && <HistorialPage onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
       {view === "datasets-analisis-admin" && <AdminDatasetsAnalisisPage onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}

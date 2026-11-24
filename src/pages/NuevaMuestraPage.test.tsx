@@ -90,12 +90,12 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("formulario de muestra", () => {
-  it("distingue la muestra persistente de los lotes de imágenes", () => {
+  it("mantiene los pasos de muestra y lote sin el bloque explicativo", () => {
     setup();
     expect(screen.getByText("Datos de la muestra")).toBeTruthy();
     expect(screen.getByText("Imágenes del lote")).toBeTruthy();
-    expect(screen.getByText(/La misma muestra puede tener varios lotes de imágenes/)).toBeTruthy();
-    expect(screen.getByText(/hasta 100 micrografías/)).toBeTruthy();
+    expect(screen.queryByText("¿Cuál es la diferencia?")).toBeNull();
+    expect(screen.queryByText(/La misma muestra puede tener varios lotes de imágenes/)).toBeNull();
   });
   it("impide guardar datos obligatorios vacíos y coordenadas fuera de rango", () => {
     const view = setup();

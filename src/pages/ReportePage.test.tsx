@@ -228,6 +228,8 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(obtener).toHaveBeenCalledWith(110);
     expect(screen.getByText("Partículas por imagen y forma")).toBeTruthy();
     expect(screen.getByText("Distribución de tamaños por morfología")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Cobertura de mediciones" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Distribución acumulada (ECDF)" })).toBeTruthy();
     expect(screen.getByText("Mapa de calor por imagen y casilla")).toBeTruthy();
     expect(screen.getByText("Colores de partículas")).toBeTruthy();
     expect(screen.queryByText("Distribución de confianza")).toBeNull();

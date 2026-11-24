@@ -34,11 +34,11 @@ function setup(id: number | undefined = 77) {
 }
 
 describe("carga y validación de micrografías", () => {
-  it("indica que el paso prepara un lote asociado a una muestra ya guardada", () => {
+  it("identifica la muestra y el lote sin mostrar el bloque explicativo", () => {
     setup();
     expect(screen.getByText(/crear lote y cargar imágenes/)).toBeTruthy();
-    expect(screen.getByText(/Muestra guardada:/)).toBeTruthy();
-    expect(screen.getByText(/sin volver a registrar su procedencia/)).toBeTruthy();
+    expect(screen.getByText(/Muestra QA-77 · Moquegua/)).toBeTruthy();
+    expect(screen.queryByText(/Muestra guardada:/)).toBeNull();
   });
   it("rechaza formatos ajenos y exige al menos una imagen", () => {
     const app = setup();

@@ -156,12 +156,13 @@ vi.mock("./NuevaMuestraPage", () => ({
   </section>,
 }));
 vi.mock("./CargarImagenesPage", () => ({
-  default: ({ sample, images, onImagesChange, onNavigate, onStart }: {
+  default: ({ sample, images, onImagesChange, onNavigate, onStart, onNewBatch }: {
     sample: SampleData;
     images: UploadedImage[];
     onImagesChange: (items: UploadedImage[]) => void;
     onNavigate: (view: string) => void;
     onStart: (channel: string) => void;
+    onNewBatch: () => void;
   }) => <section data-testid="cargar-page">
     <p data-testid="cargar-code">{sample.codigo}</p>
     <p data-testid="cargar-count">{images.length}</p>
@@ -171,19 +172,18 @@ vi.mock("./CargarImagenesPage", () => ({
     }])}>Agregar imagen</button>
     <button onClick={() => onStart("UV")}>Iniciar lote UV</button>
     <button onClick={() => onNavigate("nueva")}>Cargar a datos</button>
+    {sample.id_dataset && <button onClick={onNewBatch}>Carga nuevo lote</button>}
   </section>,
 }));
 vi.mock("./ProgresoPage", () => ({
-  default: ({ sample, images, channel, onComplete, onNewBatch }: {
+  default: ({ sample, images, channel, onComplete }: {
     sample: SampleData;
     images: UploadedImage[];
     channel: string;
     onComplete: (datasetId: number) => void;
-    onNewBatch: () => void;
   }) => <section data-testid="progreso-page">
     <p>{sample.codigo}, {images.length} imágenes, {channel}</p>
     <button onClick={() => onComplete(sample.id_dataset!)}>Progreso completado</button>
-    <button onClick={onNewBatch}>Progreso nuevo lote</button>
   </section>,
 }));
 vi.mock("./ReportePage", () => ({
@@ -521,15 +521,16 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     leerFlujo.mockReturnValue({ sample: { ...sample, id_dataset: 777 }, channel: "BLANCO" });
     recuperar.mockResolvedValue([savedImage()]);
     loteExiste.mockReturnValue(true);
-    setup("/progreso");
-    await loaded("progreso-page");
-    fireEvent.click(screen.getByRole("button", { name: "Progreso nuevo lote" }));
+    setup("/cargar-imagenes");
+    await loaded("cargar-page");
+    fireEvent.click(screen.getByRole("button", { name: "Carga nuevo lote" }));
     expect(limpiarLote).toHaveBeenCalled();
     expect(eliminarImagenes).toHaveBeenCalledWith(15);
     expect(guardarFlujo).toHaveBeenCalledWith(15, {
       ...sample, id_dataset: undefined,
     }, "BLANCO");
-    expect(navigation).toHaveBeenCalledWith({ to: "/cargar-imagenes" });
+    expect(screen.getByTestId("cargar-code").textContent).toBe(sample.codigo);
+    expect(screen.getByTestId("cargar-count").textContent).toBe("0");
   });
 
   it("reintenta la creación ambigua con la MISMA clave idempotente, nunca con un UUID nuevo", async () => {
