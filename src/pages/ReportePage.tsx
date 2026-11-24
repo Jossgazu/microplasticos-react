@@ -378,7 +378,7 @@ export default function ReportePage({
   const [page, setPage] = useState(0);
   const [selectedImage, setSelectedImage] = useState(0);
   const [selectedParticle, setSelectedParticle] = useState<number | null>(null);
-  // Selección PERSONALIZADA: empieza vacía. La descarga completa no depende de ella.
+  // Inicializar todas al cargar el lote; navegar y filtrar conserva la selección.
   const [seleccionExportacion, setSeleccionExportacion] = useState<Set<string>>(() => new Set());
   const [modoInteraccion, setModoInteraccion] = useState<ModoInteraccion>("inspeccionar");
   const [mostrarRevisionExportacion, setMostrarRevisionExportacion] = useState(false);
@@ -437,8 +437,8 @@ export default function ReportePage({
       .then((response) => {
         if (active) {
           setDetails(response.details);
-          // No elegir detecciones ocultas sin una acción expresa del usuario.
-          setSeleccionExportacion(new Set());
+          setSeleccionExportacion(new Set(response.details.flatMap(analisis =>
+            analisis.particulas.map(particula => claveExportacion(analisis.id_analisis, particula.id_particula)))));
           setDataset(response.dataset);
           setLoadedDatasetId(response.datasetId);
           const primera = response.details[0];
@@ -797,12 +797,12 @@ export default function ReportePage({
             className="min-h-10 border border-[var(--petrol)] bg-[var(--paper)] px-3 py-2 text-xs font-semibold text-[var(--petrol)]">Revisar selección</button>
         </div>
         <p className="mt-3 text-[11px] leading-relaxed text-[var(--ink-soft)]">
-          «Todas del lote» incluye detecciones excluidas u ocultas. «Solo contabilizadas» reemplaza la selección por las que cumplen la regla del 50 % en todo el lote.
+          Todas las detecciones del lote se incluyen por defecto, incluso las excluidas u ocultas. «Solo contabilizadas» reemplaza la selección por las que cumplen la regla del 50 % en todo el lote.
         </p>
         {!idsSeleccionadosExportacion.length && <p className="mt-3 text-xs">Aún no hay partículas seleccionadas. Márcalas en el visor o en la tabla; la descarga completa está disponible arriba.</p>}
         {!loadedDatasetId && <p className="mt-3 text-xs">La descarga de una selección requiere un dataset identificado.</p>}
         {Boolean(seleccionadasExcluidas || seleccionadasSinEvaluar) && <p role="status" className="mt-3 border-l-4 border-[var(--ochre)] pl-3 text-xs" aria-label="Advertencias de selección para exportar">
-          La selección incluye {seleccionadasExcluidas} excluidas del conteo por la regla del 50 % y {seleccionadasSinEvaluar} sin evaluación verificable. Se exportarán porque las has elegido.
+          La selección incluye {seleccionadasExcluidas} excluidas del conteo por la regla del 50 % y {seleccionadasSinEvaluar} sin evaluación verificable. Se exportarán si permanecen seleccionadas.
         </p>}
         {Boolean(seleccionadasOcultasTabla || seleccionadasOcultasVisor) && <p className="mt-3 text-xs" aria-label="Seleccionadas ocultas en la imagen abierta">
           En la imagen abierta: {seleccionadasOcultasTabla} seleccionadas ocultas por los filtros de la tabla y {seleccionadasOcultasVisor} ocultas en el visor. Revisa sus IDs o usa «Ver partícula» para localizarlas.
