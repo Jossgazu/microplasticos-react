@@ -118,7 +118,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     await screen.findByText("QA-18");
     expect(obtenerDataset).toHaveBeenCalledExactlyOnceWith(87, false);
     expect(obtener.mock.calls.map(([id]) => id)).toEqual([110, 111]);
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({
       analisisIds: [110, 111], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -131,7 +131,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110, 110, 111, 110]} />);
     await screen.findByText("QA-18");
     expect(obtener.mock.calls.map(([id]) => id)).toEqual([110, 111]);
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledExactlyOnceWith({
       analisisIds: [110, 111], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -169,7 +169,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText("Longitud E/O: 71.537451° O")).toBeTruthy();
     const secciones = screen.getAllByRole("heading", { level: 2 }).map((item) => item.textContent);
     expect(secciones.slice(0, 4)).toEqual([
-      "Selección para exportación", "Imagen analizada", "Detalle de detecciones", "Indicadores del lote",
+      "Partículas para exportación", "Imagen analizada", "Detalle de detecciones", "Indicadores del lote",
     ]);
     expect(screen.getByRole("region", { name: "Tabla de detecciones; desplazamiento horizontal" })).toBeTruthy();
     expect(screen.getByRole("complementary", { name: "Ficha de la imagen analizada" })).toBeTruthy();
@@ -505,7 +505,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => undefined);
     render(<ReportePage analysisIds={[110, 111]} />);
     await waitFor(() => expect(screen.getByText("QA-18")).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({
       analisisIds: [110, 111], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -517,19 +517,19 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(print).not.toHaveBeenCalled();
   });
 
-  it("ofrece CSV laboratorio de diez columnas para lote completo y selección independiente", async () => {
+  it("ofrece un único CSV de diez columnas que respeta las casillas marcadas", async () => {
     obtener.mockResolvedValue({
       ...analysis(110),
       casillas: [{ id_casilla: 14, etiqueta: "Casilla 1", bbox_xyxy: [0, 0, 100, 100], confianza: 0.95, cantidad_particulas: 1 }],
     });
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
-    expect(screen.getAllByRole("button", { name: "CSV completo" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "CSV de selección" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Exportar CSV" })).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "CSV con casillas" })).toBeNull();
     expect(screen.queryByRole("button", { name: "CSV científico" })).toBeNull();
-    expect(screen.getByText(/Formato laboratorio de 10 columnas/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).getAttribute("title")).toContain("10 columnas");
+    expect(screen.getByText(/Todas empiezan marcadas/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(exportar).toHaveBeenCalledExactlyOnceWith({
       analisisIds: [110], formato: "laboratorio",
@@ -543,7 +543,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
 
-    const ocupado = screen.getByRole("button", { name: "CSV completo" });
+    const ocupado = screen.getByRole("button", { name: "Exportar CSV" });
     fireEvent.click(ocupado);
     expect(ocupado.textContent).toMatch(/Exportando.*CSV/);
     expect(ocupado.hasAttribute("disabled")).toBe(true);
@@ -587,12 +587,12 @@ describe("reporte de análisis y exportación CP-08", () => {
     fireEvent.click(busyPdf);
     expect(busyPdf.textContent).toMatch(/Exportando.*PDF/);
     expect(busyPdf.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "CSV completo" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(busyPdf);
     expect(exportarPdf).toHaveBeenCalledTimes(1);
     resolvePdf();
     await waitFor(() => expect(busyPdf.hasAttribute("disabled")).toBe(false));
-    expect(screen.getByRole("button", { name: "CSV completo" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("muestra el error del backend en PDF sin declarar éxito ni alterar la exportación CSV", async () => {
@@ -612,7 +612,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     await screen.findByText("QA-18");
     fireEvent.click(screen.getByRole("button", { name: "PDF completo" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No se pudo descargar el PDF."));
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({
       analisisIds: [110], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -762,7 +762,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
     expect(screen.getByLabelText("Máscaras reales (2)")).toBeTruthy();
     expect(screen.getByTestId("mascara-particula-5").getAttribute("points")).toBe("10,20 45,20 30,75");
-    expect(screen.getByTestId("mascara-particula-6").getAttribute("fill-opacity")).toBe("0.15");
+    expect(screen.getByTestId("mascara-particula-6").getAttribute("fill-opacity")).toBe("0.35");
     expect(screen.queryByTestId("mascara-particula-7")).toBeNull();
     fireEvent.click(screen.getByLabelText("Máscaras reales (2)"));
     expect(screen.queryByTestId("mascara-particula-5")).toBeNull();
@@ -809,9 +809,9 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(within(tabla).getByRole("row", { selected: true }).textContent).toContain("#6");
     fireEvent.keyDown(cajaParticula(5), { key: " " });
     expect(screen.getByText(/Selección: #5/)).toBeTruthy();
-    expect(casillaExportacion(5, 1).checked).toBe(false);
-    expect(casillaExportacion(6, 1).checked).toBe(false);
-    expect(screen.getByText("0 de 2 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(casillaExportacion(5, 1).checked).toBe(true);
+    expect(casillaExportacion(6, 1).checked).toBe(true);
+    expect(screen.getByText("2 de 2 detecciones seleccionadas para exportación")).toBeTruthy();
   });
 
   it("navega con botones anterior/siguiente, deshabilita extremos y sincroniza tabla sin cambiar distribución del lote", async () => {
@@ -924,7 +924,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
     fireEvent.click(screen.getByRole("button", { name: "Imagen 2 · 1 detección" }));
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     await waitFor(() => expect(exportar).toHaveBeenCalledExactlyOnceWith({
       analisisIds: [110, 111], formato: "laboratorio",
@@ -933,49 +933,90 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(exportarSeleccion).not.toHaveBeenCalled();
   });
 
-  it("inicia la selección personalizada vacía y permite descargar el lote completo", async () => {
+  it("inicia con todas marcadas, permite excluir del CSV y restaurar el lote", async () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
-    expect(screen.getByText("0 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
-    expect(casillaExportacion(5, 1).checked).toBe(false);
-    expect(casillaExportacion(6, 1).checked).toBe(false);
-    expect(casillaExportacion(7, 1).checked).toBe(false);
-    expect(screen.getByRole("button", { name: "CSV de selección" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "PDF de selección" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "CSV completo" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByText("4 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(casillaExportacion(5, 1).checked).toBe(true);
+    expect(casillaExportacion(6, 1).checked).toBe(true);
+    expect(casillaExportacion(7, 1).checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(false);
+    expect(screen.getByRole("button", { name: "PDF de selección" }).hasAttribute("disabled")).toBe(false);
     expect(screen.getByRole("button", { name: "PDF completo" }).hasAttribute("disabled")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
-    fireEvent.click(screen.getByRole("button", { name: "PDF de selección" }));
-    expect(exportarSeleccion).not.toHaveBeenCalled();
-    expect(exportar).not.toHaveBeenCalled();
-    expect(exportarPdf).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "CSV completo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportar).toHaveBeenCalledWith({
       analisisIds: [110, 111], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
     }));
-    expect(screen.getByText("0 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
     expect(exportarSeleccion).not.toHaveBeenCalled();
+    expect(exportarPdf).not.toHaveBeenCalled();
+    fireEvent.click(casillaExportacion(6, 1));
+    expect(screen.getByText("3 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(casillaExportacion(6, 1).checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledWith({
+      datasetId: 87, particulaIds: [5, 7, 28], formato: "csv",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    }));
+    expect(exportar).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
+    expect(screen.getByText("0 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Seleccionar todas del lote" }));
+    expect(screen.getByText("4 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportar).toHaveBeenCalledTimes(2));
+  });
+
+  it("exporta únicamente 3 de 18 partículas tras desmarcar las demás en dos imágenes", async () => {
+    obtener.mockImplementation(async (id: number) => analysis(id, Array.from({ length: 9 }, (_, indice) => ({
+      ...baseParticle,
+      id_particula: (id === 110 ? 100 : 200) + indice + 1,
+      clase_n4: indice % 2 === 0 ? "FIBRA" : "FRAGMENTO",
+      bbox_xyxy: [10 + indice * 30, 20, 30 + indice * 30, 60],
+    }))));
+    render(<ReportePage analysisIds={[110, 111]} />);
+    await screen.findByText("QA-18");
+    expect(screen.getByText("18 de 18 detecciones seleccionadas para exportación")).toBeTruthy();
+
+    for (const id of [102, 103, 104, 106, 107, 108, 109]) {
+      fireEvent.click(casillaExportacion(id, 1));
+    }
+    fireEvent.click(screen.getByRole("button", { name: /Imagen 2 · 9 detecciones/ }));
+    for (const id of [201, 202, 203, 204, 205, 206, 207, 208]) {
+      fireEvent.click(casillaExportacion(id, 2));
+    }
+    expect(screen.getByText("3 de 18 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(casillaExportacion(209, 2).checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Revisar selección" }));
+    const revision = screen.getByRole("region", { name: "Revisión de selección para exportar" });
+    expect(within(revision).getAllByRole("button", { name: /Quitar partícula/ })).toHaveLength(3);
+
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledExactlyOnceWith({
+      datasetId: 87, particulaIds: [101, 105, 209], formato: "csv",
+      archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
+    }));
+    expect(exportar).not.toHaveBeenCalled();
   });
 
   it("mantiene la selección individual entre imágenes y filtros y exporta solo los IDs elegidos", async () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
-    fireEvent.click(casillaExportacion(5, 1));
-    fireEvent.click(casillaExportacion(7, 1));
-    expect(screen.getByText("2 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(screen.getByText("4 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(casillaExportacion(6, 1));
+    expect(screen.getByText("3 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Imagen 2 · 1 detección/ }));
-    expect(casillaExportacion(28, 2).checked).toBe(false);
-    fireEvent.click(casillaExportacion(28, 2));
+    expect(casillaExportacion(28, 2).checked).toBe(true);
     expect(screen.getByText("3 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "PDF de selección" }));
     await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledExactlyOnceWith({
       datasetId: 87, particulaIds: [5, 7, 28], formato: "pdf",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
     }));
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportarSeleccion).toHaveBeenLastCalledWith({
       datasetId: 87, particulaIds: [5, 7, 28], formato: "csv",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -995,27 +1036,25 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(casillaExportacion(7, 1).checked).toBe(true);
   });
 
-  it("conserva el POST de selección al marcar todas y reserva el GET para la descarga completa", async () => {
+  it("con todas marcadas, CSV usa GET y PDF de selección mantiene su contrato POST", async () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
-    fireEvent.click(screen.getByRole("button", { name: "Seleccionar todas del lote" }));
     expect(screen.getByText("4 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
-    await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledExactlyOnceWith({
-      datasetId: 87, particulaIds: [5, 6, 7, 28], formato: "csv",
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
+    await waitFor(() => expect(exportar).toHaveBeenCalledExactlyOnceWith({
+      analisisIds: [110, 111], formato: "laboratorio",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
     }));
     fireEvent.click(screen.getByRole("button", { name: "PDF de selección" }));
-    await waitFor(() => expect(exportarSeleccion).toHaveBeenLastCalledWith({
+    await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledExactlyOnceWith({
       datasetId: 87, particulaIds: [5, 6, 7, 28], formato: "pdf",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
     }));
-    expect(exportar).not.toHaveBeenCalled();
     expect(exportarPdf).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "PDF completo" }));
     await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
-    expect(exportarSeleccion).toHaveBeenCalledTimes(2);
+    expect(exportarSeleccion).toHaveBeenCalledTimes(1);
     expect(screen.getByText("4 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
   });
 
@@ -1025,15 +1064,17 @@ describe("reporte de análisis y exportación CP-08", () => {
     }))));
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
+    expect(screen.getByText("21 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     expect(screen.getByText("0 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "CSV de selección" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Exportar CSV" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Seleccionar filtradas de esta imagen" }));
     expect(screen.getByText("21 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     fireEvent.change(screen.getByLabelText("Forma"), { target: { value: "FRAGMENTO" } });
     fireEvent.click(screen.getByRole("button", { name: "Seleccionar filtradas de esta imagen" }));
     expect(screen.getByText("1 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledWith({
       datasetId: 87, particulaIds: [121], formato: "csv",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -1049,24 +1090,25 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(screen.getByText("0 de 21 detecciones seleccionadas para exportación")).toBeTruthy();
   });
 
-  it("sincroniza el selector de la ficha del visor con la casilla de la tabla desde selección vacía", async () => {
+  it("sincroniza el selector de ficha y tabla con todas las casillas marcadas inicialmente", async () => {
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
     fireEvent.click(screen.getByRole("button", { name: "#5" }));
     const fila = casillaExportacion(5, 1);
     const ficha = screen.getByLabelText("Incluir partícula #5 en exportación") as HTMLInputElement;
-    expect(fila.checked).toBe(false);
-    expect(ficha.checked).toBe(false);
-    fireEvent.click(ficha);
     expect(fila.checked).toBe(true);
+    expect(ficha.checked).toBe(true);
+    fireEvent.click(ficha);
+    expect(fila.checked).toBe(false);
     fireEvent.click(fila);
-    expect(ficha.checked).toBe(false);
+    expect(ficha.checked).toBe(true);
   });
 
   it("incluye o excluye las detecciones de esta imagen y conserva la selección de otras imágenes", async () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     expect(screen.getByText("Exportar microplásticos: 0/3 de esta imagen")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Incluir todas de esta imagen" }));
     expect(screen.getByText("3 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
@@ -1086,6 +1128,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     fireEvent.click(modoSeleccion());
     fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
     expect(modoSeleccion().getAttribute("aria-pressed")).toBe("true");
@@ -1117,6 +1160,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     fireEvent.click(casillaExportacion(5, 1));
     fireEvent.click(casillaExportacion(7, 1));
     fireEvent.click(screen.getByRole("button", { name: /Imagen 2 · 1 detección/ }));
@@ -1151,6 +1195,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     fireEvent.click(casillaExportacion(5, 1));
     fireEvent.click(screen.getByRole("button", { name: /Imagen 2 · 1 detección/ }));
     fireEvent.click(casillaExportacion(28, 2));
@@ -1184,7 +1229,6 @@ describe("reporte de análisis y exportación CP-08", () => {
       : { ...analysis(111, [{ ...baseParticle, id_particula: 28 }]), estado_casillas: "ERROR", casillas: [] });
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
-    fireEvent.click(screen.getByRole("button", { name: "Seleccionar todas del lote" }));
     expect(screen.getByText("3 de 3 detecciones seleccionadas para exportación")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Seleccionar solo contabilizadas" }));
     expect(screen.getByText("1 de 3 detecciones seleccionadas para exportación")).toBeTruthy();
@@ -1193,7 +1237,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(casillaExportacion(6, 1).checked).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /Imagen 2 · 1 detección/ }));
     expect(casillaExportacion(28, 2).checked).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledWith({
       datasetId: 87, particulaIds: [5], formato: "csv",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -1213,6 +1257,9 @@ describe("reporte de análisis y exportación CP-08", () => {
     });
     render(<ReportePage analysisIds={[110]} />);
     await screen.findByText("QA-18");
+    expect(screen.getByText("2 de 2 detecciones seleccionadas para exportación")).toBeTruthy();
+    expect(screen.getByLabelText("Advertencias de selección para exportar").textContent).toContain("1 excluidas del conteo");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
     expect(screen.queryByRole("checkbox", { name: "Exportar partícula #6 de imagen 1" })).toBeNull();
     expect(screen.queryByRole("button", { name: /partícula #6 en la imagen$/ })).toBeNull();
@@ -1240,7 +1287,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(within(bandeja).getByRole("button", { name: "Quitar partícula #6" })).toBeTruthy();
     fireEvent.click(within(bandeja).getByRole("button", { name: "Quitar partícula #6" }));
     expect(screen.getByText("1 de 2 detecciones seleccionadas para exportación")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledWith({
       datasetId: 87, particulaIds: [5], formato: "csv",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
@@ -1254,12 +1301,12 @@ describe("reporte de análisis y exportación CP-08", () => {
     prepararLoteSelector();
     render(<ReportePage analysisIds={[110, 111]} />);
     await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Deseleccionar todas" }));
     fireEvent.click(casillaExportacion(5, 1));
-    const botonCsv = screen.getByRole("button", { name: "CSV de selección" });
+    const botonCsv = screen.getByRole("button", { name: "Exportar CSV" });
     fireEvent.click(botonCsv);
     expect(botonCsv.hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "PDF de selección" }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "CSV completo" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "PDF completo" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(botonCsv);
     expect(exportarSeleccion).toHaveBeenCalledTimes(1);
@@ -1267,7 +1314,7 @@ describe("reporte de análisis y exportación CP-08", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("No tienes permiso"));
     expect(casillaExportacion(5, 1).checked).toBe(true);
     expect(screen.getByText("1 de 4 detecciones seleccionadas para exportación")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "CSV de selección" }));
+    fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
     await waitFor(() => expect(exportarSeleccion).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(exportar).not.toHaveBeenCalled();
