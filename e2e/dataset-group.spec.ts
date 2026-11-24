@@ -37,7 +37,7 @@ const rutaImagenPrivada = (id: number, vista: "original" | "anotada") =>
 // image/* y el componente crea un blob: temporal para el elemento <img>.
 async function simularImagenPrivada(route: Route): Promise<boolean> {
   const path = new URL(route.request().url()).pathname;
-  const match = path.match(/^\/api\/v1\/private-media\/analisis\/(\d+)\/(original|anotada)\/$/);
+  const match = path.match(/^\/api\/v1\/private-media\/analisis\/(\d+)\/(original|anotada)\/(?:thumb\/|preview\/)?$/);
   if (!match) return false;
   expect(route.request().headers().authorization).toBe("Bearer mock-access");
   const [, id, vista] = match;
@@ -84,8 +84,8 @@ const dataset = {
   id_muestra: 7,
   codigo: "LOTE-20-QA",
   punto_monitoreo: "Laboratorio E2E",
-  latitud: null,
-  longitud: null,
+  latitud: "-16.409047",
+  longitud: "-71.537451",
   fecha_colecta: "2026-11-06",
   observaciones: "Lote de veinte fotografías",
   fecha_registro: "2026-11-06T10:00:00-05:00",
@@ -154,6 +154,9 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   await expect(page.getByText("Panel principal", { exact: true })).toBeVisible();
   await expect(page.getByText("Dataset de análisis #7", { exact: false })).toHaveCount(1);
   await expect(page.getByText("20 imágenes", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Laboratorio E2E", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Lat\. -16\.409047.*Lon\. -71\.537451/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "Ver en Google Maps" })).toHaveAttribute("href", /-16\.409047%2C-71\.537451/);
   await expect(page.getByRole("button", { name: "Ver reporte", exact: true })).toBeVisible();
   const botonImagenes = page.getByRole("button", { name: "Ver 20 imágenes" });
   const botonReporte = page.getByRole("button", { name: "Ver reporte", exact: true });
@@ -166,8 +169,8 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
 
   await page.getByRole("button", { name: "Ver 20 imágenes" }).click();
   const fotos = page.locator('img[alt^="Resultado del análisis #"]');
-  await expect(fotos).toHaveCount(20);
-  for (let i = 1; i <= 20; i += 1) {
+  await expect(fotos).toHaveCount(12);
+  for (let i = 1; i <= 12; i += 1) {
     await comprobarImagenPrivada(page, `Resultado del análisis #${i}`, `anotada-${i}`);
   }
   const toolbarPrimera = page.locator('[aria-label="Vista de imagen #1"]');
@@ -175,12 +178,22 @@ test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen an
   await comprobarImagenPrivada(page, "Resultado del análisis #1", "original-1");
   await toolbarPrimera.getByRole("button", { name: "Con detecciones" }).click();
   await comprobarImagenPrivada(page, "Resultado del análisis #1", "anotada-1");
+  await page.getByRole("button", { name: "Siguiente galería" }).click();
+  await expect(fotos).toHaveCount(8);
+  await comprobarImagenPrivada(page, "Resultado del análisis #20", "anotada-20");
+  await page.getByRole("button", { name: "Anterior galería" }).click();
+  await expect(fotos).toHaveCount(12);
   await expect(page.locator("article").first().getByRole("link", { name: "Anotada", exact: true })).toHaveCount(0);
   await expect(page.locator("article").first().getByRole("link", { name: "Original", exact: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Historial", exact: true }).click();
+  await page.getByRole("button", { name: "Consultar resultados", exact: true }).click();
   await expect(page.getByText("LOTE-20-QA", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Panel", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Datasets de análisis" })).toBeVisible();
+  await page.getByRole("button", { name: "Ver detalles", exact: true }).click();
+  await expect(page.getByText("Lote de veinte fotografías", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Tarjetas", exact: true }).click();
+  await expect(page.getByRole("table", { name: "Datasets de análisis" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Inicio", exact: true }).click();
   await expect(page.getByText("Dataset de análisis #7", { exact: false })).toHaveCount(1);
 
   expect(requests.filter((value) => /^GET \/api\/v1\/analisis\/\??/.test(value))).toHaveLength(0);
@@ -362,12 +375,12 @@ test("el administrador ve datasets de diferentes usuarios sin mezclarlos con los
 
   await page.goto("/panel");
   await expect(page.getByText("Panel principal", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Datasets de análisis", exact: true }).click();
+  await page.getByRole("button", { name: "Administrar lotes", exact: true }).click();
   await expect(page.getByText("LOTE-ADMIN", { exact: true })).toBeVisible();
   await expect(page.getByText("LOTE-20-QA", { exact: true })).toBeVisible();
   await expect(page.getByText(/@investigador-e2e/)).toBeVisible();
   await page.getByRole("button", { name: "Ver 20 imágenes" }).click();
-  await expect(page.locator('img[alt^="Resultado del análisis #"]')).toHaveCount(20);
+  await expect(page.locator('img[alt^="Resultado del análisis #"]')).toHaveCount(12);
   expect(urls).toContain("/api/v1/admin/datasets-analisis/");
   expect(urls).toContain("/api/v1/admin/datasets-analisis/7/");
   expect(urls.some((url) => url.endsWith("/admin/datasets/"))).toBe(false);
@@ -391,6 +404,9 @@ test("reporte consolidado muestra anotaciones correctas al cambiar entre las 20 
       results = usuario;
     } else if (path.endsWith("/datasets-analisis/7/")) {
       results = { ...dataset, analisis: imagenes };
+    } else if (path.endsWith("/datasets-analisis/7/reporte/")) {
+      await route.fulfill({ status: 404, json: { detail: "Endpoint legacy" } });
+      return;
     } else if (path.endsWith("/datasets-analisis/")) {
       results = [dataset];
       count = 1;

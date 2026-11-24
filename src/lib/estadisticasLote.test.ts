@@ -118,4 +118,25 @@ describe("estadísticas científicas del lote (sin inventar ceros ni profundidad
     expect(cinco.tamanos[0].intervalos.reduce((s, b) => s + b.cantidad, 0)).toBe(5);
     expect(cinco.tamanos[0].maximo).toBe(20);
   });
+
+  it("distingue causas simultáneas de falta de medida sin incluir partículas excluidas", () => {
+    const mascara: [number, number][] = [[0, 0], [10, 0], [10, 10]];
+    const fragmentos = [
+      part(1, "FRAGMENTO", { segmentacion_xy: mascara }),
+      part(2, "FRAGMENTO", { escala_um_por_pixel: null }),
+      part(3, "FRAGMENTO", { segmentacion_xy: [[0, 0], [1, 1], [2, 2]] }),
+      part(4, "FRAGMENTO", { segmentacion_xy: mascara, area_um2: "0" }),
+      part(5, "FRAGMENTO", { segmentacion_xy: mascara, escala_um_por_pixel: "0" }),
+      part(6, "FRAGMENTO"),
+    ];
+    const datos = estadisticasDelLote([img(1, fragmentos)], assoc(
+      ["1-1", 1], ["1-2", 1], ["1-3", 1], ["1-4", 1], ["1-5", 1], ["1-6", null],
+    ));
+    expect(datos.tamanos[1].valores).toHaveLength(1);
+    expect(datos.tamanos[1].sinMedida).toBe(4);
+    expect(datos.tamanos[1].motivosSinMedida).toEqual({
+      escala: 2, sinMascara: 1, mascaraInvalida: 1, cajaInvalida: 0, areaInvalida: 1, dimensionInvalida: 0,
+    });
+    expect(datos.tamanos[0].sinMedida).toBe(0);
+  });
 });

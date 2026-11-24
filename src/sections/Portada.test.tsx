@@ -18,6 +18,11 @@ describe("portada de investigación", () => {
     expect(html).toContain("fibra");
     expect(html).toContain("polímero");
     expect(html).toContain("cuando el modelo");
+    expect(html).toContain("100 imágenes");
+    expect(html).toContain("10 MB por archivo");
+    expect(html).toContain("Google Maps");
+    expect(html).toContain("CSV · PDF");
+    expect(html).toContain("partículas seleccionadas");
   });
 
   it("la portada enlaza al paper y póster sin mostrar acciones de historial o reporte", () => {

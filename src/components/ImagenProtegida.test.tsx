@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import ImagenProtegida from "./ImagenProtegida";
 import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
+import { registrarDimensiones } from "../lib/variantesImagen";
 
 const { descargar } = vi.hoisted(() => ({ descargar: vi.fn() }));
 vi.mock("../lib/api", () => ({ descargarImagenProtegida: descargar }));
@@ -125,5 +126,23 @@ describe("imágenes privadas: Blob autenticado y limpieza segura", () => {
     segunda.unmount();
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
     cache.limpiar();
+  });
+
+  it("usa la previsualización con dimensiones de la fuente y no solicita el original", async () => {
+    const blob = new Blob(["preview"], { type: "image/webp" });
+    registrarDimensiones(blob, 3600, 2400);
+    descargar.mockResolvedValue(blob);
+    render(<ImagenProtegida src="/original/" previewSrc="/preview/" alt="Vista previa" />);
+    const img = await screen.findByRole("img", { name: "Vista previa" });
+    expect(img.getAttribute("data-source-width")).toBe("3600");
+    expect(img.getAttribute("data-source-height")).toBe("2400");
+    expect(descargar).toHaveBeenCalledExactlyOnceWith("/preview/", expect.any(AbortSignal));
+  });
+
+  it("usa el original si la previsualización todavía no existe o carece de dimensiones", async () => {
+    descargar.mockResolvedValueOnce(new Blob(["preview"])).mockResolvedValueOnce(new Blob(["original"]));
+    render(<ImagenProtegida src="/original/" previewSrc="/preview/" alt="Vista original" />);
+    await screen.findByRole("img", { name: "Vista original" });
+    expect(descargar.mock.calls.map(([src]) => src)).toEqual(["/preview/", "/original/"]);
   });
 });

@@ -19,7 +19,7 @@ export default function Hero({ onOpenAuth }: Props) {
               Del aire a <span className="italic text-[var(--petrol)]">los datos.</span>
             </h1>
             <p className="mt-7 max-w-[53ch] text-base leading-[1.75] text-[var(--ink-soft)] md:text-lg">
-              microplastscan.online ayuda a examinar micrografías de muestras ambientales con inteligencia artificial, identificar posibles fibras y fragmentos y revisar cada hallazgo en un reporte trazable.
+              Registra muestras ambientales, analiza micrografías con YOLO y revisa posibles fibras y fragmentos en su imagen original o anotada. Exporta los resultados que necesitas para tu investigación.
             </p>
             <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
               <button type="button" onClick={() => onOpenAuth("login")}
@@ -54,7 +54,7 @@ export default function Hero({ onOpenAuth }: Props) {
               <img
                 src="/images/analisis-fibra-2026.jpg"
                 alt="Ejemplo real de una micrografía analizada, con una candidata a fibra delimitada y resaltada por el modelo"
-                className="aspect-[1.08] w-full object-cover object-[28%_center] sm:aspect-[1.15]"
+                className="aspect-[4/3] w-full bg-[var(--paper-soft)] object-contain"
                 width="1800" height="1350" fetchPriority="high"
               />
               <div className="flex flex-wrap items-center justify-between gap-2 bg-white px-3 py-3 font-mono-sci text-[10px] uppercase tracking-[0.09em] text-[var(--ink-soft)]">
@@ -64,10 +64,10 @@ export default function Hero({ onOpenAuth }: Props) {
           </figure>
         </div>
 
-        <div className="grid gap-6 border-t border-[var(--line)] pt-7 sm:grid-cols-3 sm:gap-8">
-          <div><span className="font-mono-sci text-xs text-[var(--petrol)]">01 / Captura</span><p className="mt-2 text-sm leading-relaxed">Muestras ambientales y microscopía</p></div>
-          <div><span className="font-mono-sci text-xs text-[var(--petrol)]">02 / Análisis</span><p className="mt-2 text-sm leading-relaxed">Detección y, según el modelo, segmentación</p></div>
-          <div><span className="font-mono-sci text-xs text-[var(--petrol)]">03 / Evidencia</span><p className="mt-2 text-sm leading-relaxed">Revisión de imágenes y reportes exportables</p></div>
+        <div className="grid gap-px border border-[var(--line)] bg-[var(--line)] sm:grid-cols-3">
+          <div className="bg-[var(--paper)] p-6"><span className="font-mono-sci text-[10px] uppercase tracking-widest text-[var(--petrol)]">Capacidad por lote</span><p className="font-display mt-3 text-4xl">100 imágenes</p><p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">JPEG, PNG o WebP · hasta 10 MB por archivo.</p></div>
+          <div className="bg-[var(--paper)] p-6"><span className="font-mono-sci text-[10px] uppercase tracking-widest text-[var(--petrol)]">Análisis visual</span><p className="font-display mt-3 text-4xl">2 formas</p><p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">Fibras y fragmentos candidatos; máscaras según el modelo activo.</p></div>
+          <div className="bg-[var(--paper)] p-6"><span className="font-mono-sci text-[10px] uppercase tracking-widest text-[var(--petrol)]">Resultados</span><p className="font-display mt-3 text-4xl">CSV · PDF</p><p className="mt-2 text-sm leading-relaxed text-[var(--ink-soft)]">Registros de laboratorio y revisión de detecciones seleccionadas.</p></div>
         </div>
       </div>
     </section>

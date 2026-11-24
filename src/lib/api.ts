@@ -1,5 +1,6 @@
 import { getAuthSession, setAuthSession } from "../store/authSession";
 import { baseAnalisisParaEntorno, baseApiParaEntorno, construirUrlApi } from "./apiUrl";
+import { registrarDimensiones } from "./variantesImagen";
 
 export const API_URL = baseApiParaEntorno(import.meta.env.VITE_API_URL, import.meta.env.PROD);
 export const ANALISIS_API_URL = baseAnalisisParaEntorno(import.meta.env.VITE_API_URL, import.meta.env.PROD);
@@ -58,6 +59,9 @@ export type Particula = {
   clase_n2: string | null;
   confianza_n2: string | null;
   clase_n3: string;
+  color_automatico?: string | null;
+  fecha_revision_color?: string | null;
+  calibracion_verificada?: boolean;
   confianza_n3: string;
   clase_n4: string;
   confianza_n4: string;
@@ -162,6 +166,7 @@ export type FiltrosDatasetsAnalisis = {
   fecha_desde?: string;
   fecha_hasta?: string;
   codigo?: string;
+  buscar?: string;
   punto_monitoreo?: string;
   usuario?: number;
 };
@@ -463,16 +468,19 @@ function rutaPrivadaSegura(url: string, patron: RegExp): string {
 export async function descargarImagenProtegida(url: string, signal?: AbortSignal): Promise<Blob> {
   const recurso = rutaPrivadaSegura(
     url,
-    /^\/api\/v1\/private-media\/analisis\/[1-9]\d*\/(?:original|anotada)\/$/,
+    /^\/api\/v1\/private-media\/analisis\/[1-9]\d*\/(?:original|anotada)\/(?:thumb\/|preview\/)?$/,
   );
   // DRF negocia la respuesta antes de que la vista entregue FileResponse.
   // Accept: image/* puede devolver 406 aunque el archivo sea accesible.
   // Aceptamos la respuesta y comprobamos Content-Type=image/* DESPUÉS.
   const response = await fetchApi(recurso, { signal, cache: "no-store", headers: { Accept: "*/*" } });
+  if (response.status === 202) throw new ApiError("Vista previa en preparación.", 202);
   if (!response.ok) throw new ApiError("No tienes acceso a la imagen o el archivo no existe.", response.status);
   const tipo = response.headers.get("Content-Type") || "";
   if (!tipo.toLowerCase().startsWith("image/")) throw new ApiError("El servidor no devolvió un archivo de imagen.", 502);
-  return response.blob();
+  const blob = await response.blob();
+  registrarDimensiones(blob, Number(response.headers.get("X-Image-Width")), Number(response.headers.get("X-Image-Height")));
+  return blob;
 }
 
 export async function descargarArchivoAdministrativoSeguro(url: string, nombre: string): Promise<void> {
@@ -502,7 +510,7 @@ export function listarMuestras(): Promise<Muestra[]> {
 function queryDatasets(filters: FiltrosDatasetsAnalisis): string {
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {
-    if (value !== undefined && value !== "" && value !== "todos") params.set(key, String(value));
+    if (value !== undefined && value !== "" && !(key === "estado" && value === "todos")) params.set(key, String(value));
   });
   return params.toString();
 }
@@ -525,6 +533,12 @@ export function obtenerDatasetAnalisis(id: number, admin = false): Promise<Datas
   if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El dataset solicitado no es válido.");
   const base = admin ? "/admin/datasets-analisis/" : "/datasets-analisis/";
   return apiRequest<DatasetAnalisisDetalle>(`${base}${id}/`);
+}
+
+export function obtenerReporteLote(id: number, admin = false): Promise<{ dataset: DatasetAnalisisDetalle; details: Analisis[] }> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El dataset solicitado no es válido.");
+  const base = admin ? "/admin/datasets-analisis/" : "/datasets-analisis/";
+  return apiRequest(`${base}${id}/reporte/`, { apiTarget: "analisis" });
 }
 
 export function crearDatasetAnalisis(input: { id_muestra: number; nombre?: string; clave_lote?: string }): Promise<DatasetAnalisis> {
@@ -614,6 +628,14 @@ export function listarAnalisis(filters: { estado?: string; fecha_desde?: string;
 
 export function obtenerAnalisis(id: number, signal?: AbortSignal): Promise<Analisis> {
   return apiRequest<Analisis>(`/analisis/${id}/`, { signal, apiTarget: "analisis" });
+}
+
+export function revisarColorParticula(id: number, color: string): Promise<Particula> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El identificador de la partícula no es válido.");
+  return apiRequest<Particula>(`/particulas/${id}/color/`, {
+    method: "PATCH",
+    body: JSON.stringify({ color }),
+  });
 }
 
 export function obtenerReporte(id: number): Promise<Reporte> {

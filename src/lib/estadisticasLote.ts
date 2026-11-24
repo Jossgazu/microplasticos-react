@@ -1,5 +1,5 @@
 import type { Analisis, Particula } from "./api";
-import { mediana, numeroValido } from "./reporte";
+import { diametroEquivalenteUm, longitudCajaUm, mediana, numeroValido } from "./reporte";
 
 export type CasillaConteo = {
   ordinal: number;
@@ -28,11 +28,16 @@ export type GrupoTamano = {
   unidad: "µm";
   valores: number[];
   sinMedida: number;
+  motivosSinMedida: Record<MotivoSinMedida, number>;
   intervalos: { rango: string; cantidad: number }[];
   minimo: number | null;
   mediana: number | null;
   maximo: number | null;
 };
+
+type MotivoSinMedida = "escala" | "sinMascara" | "mascaraInvalida" | "cajaInvalida" | "areaInvalida" | "dimensionInvalida";
+
+type EvaluacionTamano = { valor: number | null; motivos: MotivoSinMedida[] };
 
 export type EstadisticasLote = {
   imagenes: ImagenConteo[];
@@ -61,26 +66,42 @@ function areaPoligono(puntos: [number, number][]): number {
 
 /** Dimensiones 2D, nunca volumen ni espesor. No infiere escala desde area_um2. */
 export function tamanoParticulaUm(particula: Particula): number | null {
+  return evaluarTamano(particula).valor;
+}
+
+function evaluarTamano(particula: Particula): EvaluacionTamano {
   const escala = numeroValido(particula.escala_um_por_pixel);
-  if (escala === null || escala <= 0) return null;
+  const motivos: MotivoSinMedida[] = [];
+  if (escala === null || escala <= 0) motivos.push("escala");
   const clase = particula.clase_n4?.trim().toUpperCase();
   if (clase === "FIBRA") {
-    if (!bboxValida(particula.bbox_xyxy)) return null;
-    const [x1, y1, x2, y2] = particula.bbox_xyxy;
-    const largo = Math.max(x2 - x1, y2 - y1) * escala;
-    return Number.isFinite(largo) && largo > 0 ? largo : null;
+    if (!bboxValida(particula.bbox_xyxy)) return { valor: null, motivos: [...motivos, "cajaInvalida"] };
+    if (escala === null || escala <= 0) return { valor: null, motivos };
+    const largo = longitudCajaUm(particula);
+    return largo !== null
+      ? { valor: largo, motivos } : { valor: null, motivos: ["dimensionInvalida"] };
   }
   if (clase === "FRAGMENTO") {
     const vertices = particula.segmentacion_xy;
-    if (!vertices || vertices.length < 3 || !vertices.every((v) =>
-      Array.isArray(v) && v.length === 2 && v.every(Number.isFinite))
-      || areaPoligono(vertices) <= 0) return null;
+    if (vertices == null || (Array.isArray(vertices) && vertices.length === 0)) {
+      return { valor: null, motivos: [...motivos, "sinMascara"] };
+    }
+    if (!Array.isArray(vertices) || vertices.length < 3 || !vertices.every((v) =>
+      Array.isArray(v) && v.length === 2 && v.every(Number.isFinite))) {
+      return { valor: null, motivos: [...motivos, "mascaraInvalida"] };
+    }
+    const areaContorno = areaPoligono(vertices);
+    if (!Number.isFinite(areaContorno) || areaContorno <= 0) {
+      return { valor: null, motivos: [...motivos, "mascaraInvalida"] };
+    }
     const area = numeroValido(particula.area_um2);
-    if (area === null || area <= 0) return null;
-    const diametro = 2 * Math.sqrt(area / Math.PI);
-    return Number.isFinite(diametro) && diametro > 0 ? diametro : null;
+    if (area === null || area <= 0) return { valor: null, motivos: [...motivos, "areaInvalida"] };
+    if (motivos.length) return { valor: null, motivos };
+    const diametro = diametroEquivalenteUm(particula);
+    return diametro !== null
+      ? { valor: diametro, motivos } : { valor: null, motivos: ["dimensionInvalida"] };
   }
-  return null;
+  return { valor: null, motivos };
 }
 
 function intervalosIguales(valores: number[]) {
@@ -180,13 +201,19 @@ export function estadisticasDelLote(
   });
   const tamanos = (["FIBRA", "FRAGMENTO"] as const).map((clase): GrupoTamano => {
     const particulasClase = contabilizadas.filter((p) => p.clase_n4?.trim().toUpperCase() === clase);
-    const valores = particulasClase.map(tamanoParticulaUm)
+    const evaluaciones = particulasClase.map(evaluarTamano);
+    const motivosSinMedida: GrupoTamano["motivosSinMedida"] = {
+      escala: 0, sinMascara: 0, mascaraInvalida: 0, cajaInvalida: 0, areaInvalida: 0, dimensionInvalida: 0,
+    };
+    evaluaciones.forEach(({ motivos }) => motivos.forEach((motivo) => motivosSinMedida[motivo]++));
+    const valores = evaluaciones.map(({ valor }) => valor)
       .filter((v): v is number => v !== null).sort((a, b) => a - b);
     return {
       clase,
       etiqueta: clase === "FIBRA" ? "Longitud aproximada de caja" : "Diámetro equivalente 2D (máscara)",
       unidad: "µm",
       valores, sinMedida: particulasClase.length - valores.length,
+      motivosSinMedida,
       intervalos: valores.length >= 5 ? intervalosIguales(valores) : [],
       minimo: valores.length ? valores[0] : null,
       mediana: mediana(valores),

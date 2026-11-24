@@ -80,7 +80,7 @@ test("deep link, volver/avanzar, refresh, reporte por URL y guardia admin", asyn
   await expect(page).toHaveURL(/\/historial$/);
   await expect(page.getByRole("heading", { name: "Tus datasets de análisis" })).toBeVisible();
 
-  await page.getByRole("button", { name: "Panel", exact: true }).first().click();
+  await page.getByRole("button", { name: "Inicio", exact: true }).first().click();
   await expect(page).toHaveURL(/\/panel$/);
   await expect(page.getByText("Panel principal", { exact: true })).toBeVisible();
   const afterPanel = datasetsCalls;

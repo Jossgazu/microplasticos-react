@@ -202,6 +202,11 @@ describe("API: validaciones de rutas y resultados", () => {
     const own = await listarDatasetsAnalisis({ estado: "todos", codigo: "" });
     expect(own.count).toBe(1);
     expect(requests()[1].url).toBe("/api/v1/datasets-analisis/");
+    fetchMock().mockResolvedValueOnce(json([]));
+    await listarDatasetsAnalisis({ buscar: "todos", punto_monitoreo: "Cayma", estado: "todos", page: 1 });
+    expect(requests()[2].url).toContain("buscar=todos");
+    expect(requests()[2].url).toContain("punto_monitoreo=Cayma");
+    expect(requests()[2].url).not.toContain("estado=");
   });
 
   it("rechaza respuesta vacía al listar datasets y no crea un resultado inventado", async () => {
@@ -299,6 +304,8 @@ describe("API: permisos, sesión y archivos privados", () => {
       "https://evil.example/api/v1/private-media/analisis/9/anotada/",
       "/api/v1/private-media/analisis/0/original/",
       "/api/v1/private-media/analisis/9/otra/",
+      "/api/v1/private-media/analisis/9/original/otra/",
+      "https://evil.example/api/v1/private-media/analisis/9/anotada/thumb/",
       "/api/v1/private-media/analisis/9/original/#fragment",
       "https://user:password@microplasticos.duckdns.org/api/v1/private-media/analisis/9/original/",
     ]) {
@@ -315,6 +322,18 @@ describe("API: permisos, sesión y archivos privados", () => {
       status: 200, headers: { "Content-Type": "text/html" },
     }));
     await expect(descargarImagenProtegida(url)).rejects.toMatchObject({ status: 502 });
+  });
+
+  it("acepta derivados privados y diferencia una miniatura pendiente de un error", async () => {
+    const url = "/api/v1/private-media/analisis/5/original/preview/";
+    fetchMock().mockResolvedValueOnce(new Response(null, { status: 202 }));
+    await expect(descargarImagenProtegida(url)).rejects.toMatchObject({ status: 202 });
+    fetchMock().mockResolvedValueOnce(new Response("webp", {
+      status: 200, headers: { "Content-Type": "image/webp", "X-Image-Width": "4000", "X-Image-Height": "3000" },
+    }));
+    const blob = await descargarImagenProtegida(url);
+    const { dimensionesFuente } = await import("./variantesImagen");
+    expect(dimensionesFuente(blob)).toEqual({ ancho: 4000, alto: 3000 });
   });
 
   it("rechaza enlaces administrativos externos antes de adjuntar un token de acceso", async () => {

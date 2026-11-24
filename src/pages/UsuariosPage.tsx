@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { PageHeader, StatusBadge, Field, inputCls, btnPrimary, btnGhost } from "../components/app-ui";
 import { actualizarUsuario, ApiError, crearUsuario, listarUsuarios, type Usuario } from "../lib/api";
 import { useAuth } from "../auth/context";
+import { Skeleton } from "../components/ui/skeleton";
 
 type FormState = { name: string; username: string; email: string; role: string; password: string; active: boolean };
 const EMPTY_FORM: FormState = { name: "", username: "", email: "", role: "INVESTIGADOR", password: "", active: true };
@@ -97,7 +98,7 @@ export default function UsuariosPage() {
         <table className="w-full min-w-[680px] border-collapse text-left">
           <thead><tr className="border-b border-[var(--line-strong)]">{["Usuario", "Nombre", "Rol", "Estado", "Acción"].map((heading) => <th key={heading} scope="col" className="px-5 py-4 font-mono-sci text-[10px] font-normal uppercase tracking-[0.18em] text-[var(--ink-soft)]">{heading}</th>)}</tr></thead>
           <tbody>
-            {loading && <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-[var(--ink-soft)]">Consultando cuentas…</td></tr>}
+            {loading && <tr><td colSpan={5} className="p-5"><div role="status" aria-busy="true"><span className="sr-only">Consultando cuentas…</span><div aria-hidden="true" className="space-y-4">{[0,1,2,3].map(row => <div key={row} className="grid grid-cols-5 gap-4">{[0,1,2,3,4].map(col => <Skeleton key={col} className="h-6 rounded-sm bg-[var(--line)] motion-reduce:animate-none" />)}</div>)}</div></div></td></tr>}
             {!loading && filtered.length === 0 && <tr><td colSpan={5} className="px-5 py-10 text-center text-sm text-[var(--ink-soft)]">No hay usuarios que coincidan con los filtros.</td></tr>}
             {!loading && filtered.map((user) => (
               <tr key={user.id_usuario} className="border-b border-[var(--line)] transition-colors last:border-b-0 hover:bg-[var(--paper-soft)]">

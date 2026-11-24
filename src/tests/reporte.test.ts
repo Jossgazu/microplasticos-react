@@ -75,10 +75,9 @@ describe("estadísticas de detecciones reales", () => {
 });
 
 describe("longitud aproximada de la caja de detección", () => {
-  it("convierte el lado más largo del bbox de píxeles a micrómetros usando el área persistida", () => {
-    // Caja de 10 × 20 px, área 800 µm² => escala 2 µm/px, longitud 40 µm.
-    expect(longitudCajaUm({ bbox_xyxy: [5, 10, 15, 30], area_um2: "800.00" })).toBeCloseTo(40);
-    expect(longitudCajaUm({ bbox_xyxy: [0, 0, 30, 10], area_um2: "300.00" })).toBeCloseTo(30);
+  it("utiliza exclusivamente la escala registrada, sin deducirla del área", () => {
+    expect(longitudCajaUm({ bbox_xyxy: [5, 10, 15, 30], area_um2: "800.00" })).toBeNull();
+    expect(longitudCajaUm({ bbox_xyxy: [0, 0, 30, 10], area_um2: "", escala_um_por_pixel: 2 })).toBe(60);
   });
 
   it("muestra dato ausente si no hay medidas de caja válidas (no inventa la longitud)", () => {

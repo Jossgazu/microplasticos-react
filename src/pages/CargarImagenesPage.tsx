@@ -95,12 +95,6 @@ export default function CargarImagenesPage({ sample, images, onImagesChange, onN
       />
       <Stepper current={2} />
 
-      <div className="mb-6 border-l-2 border-[var(--petrol)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">
-        <strong>Muestra guardada:</strong> {sample.codigo}. Ahora estás preparando <strong>un lote de imágenes</strong>
-        {sample.id_dataset ? " asociado a la muestra existente" : " asociado a esa muestra"}.
-        Puedes procesar otros lotes de esta misma muestra después, sin volver a registrar su procedencia.
-      </div>
-
       <div
         role="button"
         tabIndex={0}

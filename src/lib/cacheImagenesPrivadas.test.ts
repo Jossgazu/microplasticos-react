@@ -80,4 +80,38 @@ describe("caché temporal de micrografías privadas en Reporte", () => {
     expect(descargar).toHaveBeenCalledTimes(2);
     cache.limpiar();
   });
+
+  it("limita especulativas a dos, elimina la ventana obsoleta y da prioridad al visor", async () => {
+    descargar.mockImplementation(() => new Promise<Blob>(() => {}));
+    const cache = new CacheImagenesPrivadas();
+    cache.precargarVentana(["/1", "/2", "/3", "/4", "/5"]);
+    expect(descargar.mock.calls.map(([src]) => src)).toEqual(["/1", "/2"]);
+    const visible = cache.obtener("/3");
+    expect(descargar.mock.calls.map(([src]) => src)).toEqual(["/1", "/2", "/3"]);
+    const signal = descargar.mock.calls[0][1] as AbortSignal;
+    cache.precargarVentana(["/4", "/5"]);
+    expect(signal.aborted).toBe(true);
+    expect((descargar.mock.calls[2][1] as AbortSignal).aborted).toBe(false);
+    expect(descargar.mock.calls.map(([src]) => src)).toEqual(["/1", "/2", "/3", "/4", "/5"]);
+    const error = expect(visible).rejects.toMatchObject({ name: "AbortError" });
+    cache.limpiar();
+    await error;
+  });
+
+  it("reserva un cupo de red para la imagen visible y cancela miniaturas desmontadas", async () => {
+    descargar.mockImplementation(() => new Promise<Blob>(() => {}));
+    const cache = new CacheImagenesPrivadas();
+    const controller = new AbortController();
+    const thumbs = Array.from({ length: 12 }, (_, i) => cache.obtener(`/thumb${i}`, controller.signal, "miniatura"));
+    const resultados = Promise.allSettled(thumbs);
+    expect(descargar).toHaveBeenCalledTimes(3);
+    const visible = cache.obtener("/visible");
+    expect(descargar.mock.calls[3][0]).toBe("/visible");
+    controller.abort();
+    expect((await resultados).every(r => r.status === "rejected")).toBe(true);
+    expect((descargar.mock.calls[3][1] as AbortSignal).aborted).toBe(false);
+    const error = expect(visible).rejects.toMatchObject({ name: "AbortError" });
+    cache.limpiar();
+    await error;
+  });
 });

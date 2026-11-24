@@ -7,6 +7,7 @@ function normalizarFiltros(filtros: FiltrosDatasetsAnalisis = {}): FiltrosDatase
     page: filtros.page ?? 1,
     page_size: filtros.page_size ?? 6,
     codigo: filtros.codigo || "",
+    buscar: filtros.buscar || "",
     estado: filtros.estado || "todos",
     fecha_desde: filtros.fecha_desde || "",
     fecha_hasta: filtros.fecha_hasta || "",

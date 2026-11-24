@@ -36,11 +36,10 @@ type Props = {
   images: UploadedImage[];
   channel: string;
   onComplete: (datasetId: number) => void;
-  onNewBatch?: () => void;
   onNavigate: (view: AppView) => void;
 };
 
-export default function ProgresoPage({ sample, images, channel, onComplete, onNewBatch, onNavigate }: Props) {
+export default function ProgresoPage({ sample, images, channel, onComplete, onNavigate }: Props) {
   const [results, setResults] = useState<ImageResult[]>(() =>
     leerProgresoLote(sample.id_muestra || 0, images.map((item) => item.id), sample.id_dataset || 0));
   const [running, setRunning] = useState(true);
@@ -220,7 +219,7 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNe
         </div>
         {running && (
           <p role="status" className="mt-4 text-sm text-[var(--ink-soft)]">
-            Las imágenes se envían de una en una para evitar saturar el VPS. Las tareas en cola se consultan automáticamente y el porcentaje avanza cuando terminan.
+            Las imágenes se envían una por una. El progreso se actualiza automáticamente.
           </p>
         )}
       </div>
@@ -294,18 +293,11 @@ export default function ProgresoPage({ sample, images, channel, onComplete, onNe
         <button type="button" onClick={() => onNavigate("panel")} className={btnGhost} disabled={running}>
           Volver al panel
         </button>
-        {onNewBatch && <button type="button" className={btnGhost}
-          disabled={running || !allFinished} onClick={onNewBatch}>
-          Nuevo lote de esta muestra
-        </button>}
         <button type="button" onClick={() => onComplete(sample.id_dataset!)}
           disabled={!allFinished || analysisIds.length === 0 || !sample.id_dataset} className={btnPrimary}>
           {running ? "Procesando…" : `Ver reporte (${analysisIds.length})`}
         </button>
       </div>
-      <p className="mt-4 text-right text-xs italic text-[var(--ink-soft)]/80">
-        El resultado incorpora contornos y RGB de partículas si el modelo activo admite segmentación. Los modelos de detección muestran únicamente cajas.
-      </p>
     </div>
   );
 }

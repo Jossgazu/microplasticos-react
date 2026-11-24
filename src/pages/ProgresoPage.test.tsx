@@ -83,7 +83,6 @@ function setup(options: { fileCount?: number; initial?: BatchResult[] } = {}) {
     punto: "Moquegua",
   };
   const onComplete = vi.fn();
-  const onNewBatch = vi.fn();
   const onNavigate = vi.fn();
   if (options.initial) leer.mockReturnValue(options.initial);
   const view = render(
@@ -92,11 +91,10 @@ function setup(options: { fileCount?: number; initial?: BatchResult[] } = {}) {
       images={images}
       channel="BLANCO"
       onComplete={onComplete}
-      onNewBatch={onNewBatch}
       onNavigate={onNavigate}
     />,
   );
-  return { ...view, sample, images, onComplete, onNewBatch, onNavigate };
+  return { ...view, sample, images, onComplete, onNavigate };
 }
 
 async function esperarFin(total: number) {
@@ -141,17 +139,17 @@ describe("ProgresoPage — envíos y reanudación segura", () => {
     expect(app.onComplete).toHaveBeenCalledWith(737);
   });
 
-  it("solo permite crear otro dataset de la misma muestra al finalizar el lote actual", async () => {
+  it("mantiene el progreso y el acceso al reporte sin ofrecer otro lote desde esta pantalla", async () => {
     const pending = deferred<Analisis>();
     ejecutar.mockReturnValueOnce(pending.promise);
     const app = setup();
-    expect(screen.getByRole("button", { name: "Nuevo lote de esta muestra" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Nuevo lote de esta muestra" })).toBeNull();
+    expect(screen.getByRole("status").textContent).toContain("Las imágenes se envían una por una. El progreso se actualiza automáticamente.");
     pending.resolve(analisis(930));
     await esperarFin(1);
-    const next = screen.getByRole("button", { name: "Nuevo lote de esta muestra" });
-    expect(next.hasAttribute("disabled")).toBe(false);
-    fireEvent.click(next);
-    expect(app.onNewBatch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Nuevo lote de esta muestra" })).toBeNull();
+    expect(screen.queryByText(/El resultado incorpora contornos y RGB/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Ver reporte (1)" }).hasAttribute("disabled")).toBe(false);
     expect(app.onComplete).not.toHaveBeenCalled();
   });
 

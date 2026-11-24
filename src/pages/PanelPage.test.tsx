@@ -14,7 +14,7 @@ vi.mock("../components/GrupoAnalisis", () => ({ default: ({ dataset, onOpenAnaly
   <button onClick={() => onOpenGroup(dataset.id_dataset)}>Abrir reporte {dataset.id_muestra}</button>
 </div> }));
 
-const dataset = { id_dataset: 404, id_muestra: 4, codigo: "QA-4", total_imagenes: 3 };
+const dataset = { id_dataset: 404, id_muestra: 4, codigo: "QA-4", total_imagenes: 5, estados: { EN_COLA: 2, EN_PROCESO: 1, COMPLETADO: 2, ERROR: 0 } };
 function setQuery(datasetCount: number, pending = false, error: Error | null = null) {
   query.mockImplementation((_user: number, _admin?: boolean, filters?: { fecha_desde?: string }) => ({
     data: pending ? undefined : {
@@ -34,6 +34,10 @@ describe("panel principal", () => {
     render(<PanelPage onNavigate={onNavigate} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />);
     expect(screen.getByText("QA-4")).toBeTruthy();
     expect(screen.getByText("3")).toBeTruthy();
+    expect(screen.getByText("Imágenes pendientes · últimos 5 datasets")).toBeTruthy();
+    expect(query).toHaveBeenCalledWith(15, false, { page_size: 5 }, true);
+    expect(query).toHaveBeenCalledWith(15, false, expect.objectContaining({ fecha_desde: expect.stringMatching(/^\d{4}-\d{2}-01$/), fecha_hasta: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), page_size: 1 }));
+    expect(screen.queryByRole("button", { name: /Revisar datasets anteriores/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Nueva muestra/ }));
     fireEvent.click(screen.getByRole("button", { name: "Ver historial completo" }));
     fireEvent.click(screen.getByRole("button", { name: "Abrir imagen 4" }));

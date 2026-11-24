@@ -124,7 +124,7 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
   await page.getByLabel("Fecha de colecta").fill("2026-11-05");
   await page.getByLabel("Punto de monitoreo").fill("Laboratorio QA");
   await page.getByRole("button", { name: "Continuar a carga" }).click();
-  await expect(page.getByRole("heading", { name: /Paso 2 de 2: carga de datos por lote/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Paso 2 de 2: crear lote y cargar imágenes/i })).toBeVisible();
   await expect(page.getByText("Canal LED de iluminación")).toHaveCount(0);
 
   await page.locator('input[type="file"]').setInputFiles([
@@ -152,8 +152,10 @@ test("lote: HTTP 202 con sondeo, HTTP 201 inmediato, fallo y reintento sin dupli
   expect(uploadedDatasets).toEqual([707, 707, 707, 707]);
 
   // Segunda carga sobre la MISMA muestra: un nuevo DATASETM, independiente.
+  await expect(page.getByRole("button", { name: "Nuevo lote de esta muestra" })).toHaveCount(0);
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: /Paso 2 de 2: crear lote y cargar imágenes/i })).toBeVisible();
   await page.getByRole("button", { name: "Nuevo lote de esta muestra" }).click();
-  await expect(page.getByRole("heading", { name: /Paso 2 de 2: carga de datos por lote/i })).toBeVisible();
   await page.locator('input[type="file"]').setInputFiles(
     path.join(imageDirectory, "micrografia-le-c4.webp"),
   );

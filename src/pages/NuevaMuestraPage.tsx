@@ -4,10 +4,10 @@ import { PageHeader, Field, inputCls, btnPrimary, btnGhost } from "../components
 import type { AppView } from "../components/AppShell";
 import { ApiError, actualizarMuestra, crearMuestra, obtenerMuestra } from "../lib/api";
 import Stepper from "../components/Stepper";
+import { Skeleton } from "../components/ui/skeleton";
 import { invalidarDatasetsAnalisis } from "../store/datasetsAnalisis";
 import type { SampleData } from "../lib/workflow";
 import { fechaHoyPeru, muestraAFormulario } from "../lib/workflowSession";
-import { geograficaAUtm, utmAGeografica, type CoordenadasUtm } from "../lib/coordenadasUtm";
 
 const GoogleMapPicker = lazy(() => import("../components/GoogleMapPicker"));
 
@@ -16,35 +16,6 @@ type Props = {
   onChange: (sample: SampleData) => void;
   onNavigate: (view: AppView) => void;
 };
-
-type BorradorUtm = { este: string; norte: string; huso: string; hemisferio: "N" | "S" };
-
-function utmDeMuestra(latitud: string, longitud: string): BorradorUtm {
-  const lat = Number(latitud);
-  const lon = Number(longitud);
-  if (latitud.trim() && longitud.trim() && Number.isFinite(lat) && Number.isFinite(lon)) {
-    try {
-      const utm = geograficaAUtm(lat, lon);
-      return { este: utm.este.toFixed(2), norte: utm.norte.toFixed(2), huso: String(utm.huso), hemisferio: utm.hemisferio };
-    } catch { /* La muestra puede estar fuera del dominio geográfico de UTM. */ }
-  }
-  return { este: "", norte: "", huso: "19", hemisferio: "S" };
-}
-
-function convertirUtm(borrador: BorradorUtm): { lat: string; lng: string } | null {
-  if (!borrador.este.trim() && !borrador.norte.trim()) return null;
-  if (!borrador.este.trim() || !borrador.norte.trim()) {
-    throw new RangeError("Completa ambas coordenadas UTM: Este y Norte, en metros.");
-  }
-  const entrada: CoordenadasUtm = {
-    este: Number(borrador.este.replace(",", ".")),
-    norte: Number(borrador.norte.replace(",", ".")),
-    huso: Number(borrador.huso),
-    hemisferio: borrador.hemisferio,
-  };
-  const { latitud, longitud } = utmAGeografica(entrada);
-  return { lat: latitud.toFixed(6), lng: longitud.toFixed(6) };
-}
 
 function rumbo(value: string, negativo: string, positivo: string): string {
   if (!value.trim() || !Number.isFinite(Number(value))) return "";
@@ -56,23 +27,15 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [mapaAbierto, setMapaAbierto] = useState(false);
-  const [formatoCoordenadas, setFormatoCoordenadas] = useState<"geograficas" | "utm">("geograficas");
-  const [borradorUtm, setBorradorUtm] = useState<BorradorUtm>(() => utmDeMuestra(sample.lat, sample.lng));
   const editVersion = useRef(0);
   const sampleRef = useRef(sample);
   const nombreMapaRef = useRef<string | null>(null);
+  const puntoVersion = useRef(0);
+  const seleccionPuntoVersion = useRef(0);
 
   useEffect(() => {
     sampleRef.current = sample;
   }, [sample]);
-
-  useEffect(() => {
-    // Si la muestra editada llega por GET, o el mapa fija una posición nueva,
-    // actualizar el formulario UTM. No sobrescribe tecleo UTM en curso:
-    // ese tecleo no modifica sample.lat/lng hasta pulsar Aplicar o Guardar.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    if (formatoCoordenadas === "utm") setBorradorUtm(utmDeMuestra(sample.lat, sample.lng));
-  }, [formatoCoordenadas, sample.lat, sample.lng]);
 
   useEffect(() => {
     const id = sample.id_muestra;
@@ -82,7 +45,10 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
     // Si el usuario tecleó antes de recibir el GET, no sobreescribir su borrador.
     void obtenerMuestra(id).then((guardada) => {
       if (!cancelled && editVersion.current === inicial) {
-        onChange({ ...muestraAFormulario(guardada), id_dataset: sampleRef.current.id_dataset });
+        nombreMapaRef.current = null;
+        const nueva = { ...muestraAFormulario(guardada), id_dataset: sampleRef.current.id_dataset };
+        sampleRef.current = nueva;
+        onChange(nueva);
       }
     }).catch(() => {
       // El PATCH mostrará un error si la muestra fue eliminada en otra sesión.
@@ -90,86 +56,64 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
     return () => { cancelled = true; };
   }, [sample.id_muestra, onChange]);
 
-  const set = (key: keyof SampleData) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+  const cambiarMuestra = (nueva: SampleData) => {
     editVersion.current += 1;
-    if (key === "punto") nombreMapaRef.current = null;
-    onChange({ ...sample, [key]: event.target.value });
-  };
-
-  const ponerHoy = () => {
-    editVersion.current += 1;
-    onChange({ ...sample, fecha: fechaHoyPeru() });
-  };
-
-  const cambiarCoordenadas = (latitud: string, longitud: string) => {
-    editVersion.current += 1;
-    const nueva = { ...sampleRef.current, lat: latitud, lng: longitud };
     sampleRef.current = nueva;
-    if (formatoCoordenadas === "utm") setBorradorUtm(utmDeMuestra(latitud, longitud));
     onChange(nueva);
   };
 
-  const elegirFormato = (nuevoFormato: "geograficas" | "utm") => {
-    if (nuevoFormato === formatoCoordenadas) return;
-    if (nuevoFormato === "utm") {
-      setBorradorUtm(utmDeMuestra(sample.lat, sample.lng));
-    } else {
-      try {
-        const geograficas = convertirUtm(borradorUtm);
-        if (geograficas) {
-          editVersion.current += 1;
-          const nueva = { ...sampleRef.current, ...geograficas };
-          sampleRef.current = nueva;
-          onChange(nueva);
-        }
-      } catch (razon) {
-        setErrors([razon instanceof Error ? razon.message : "Verifica las coordenadas UTM antes de cambiar el formato."]);
-        return;
-      }
+  const set = (key: keyof SampleData, event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    const actual = sampleRef.current;
+    const valor = event.target.value;
+    const nueva = { ...actual, [key]: valor };
+    if (key === "punto") {
+      nombreMapaRef.current = null;
+      puntoVersion.current += 1;
     }
-    setErrors([]);
-    setFormatoCoordenadas(nuevoFormato);
+    if ((key === "lat" || key === "lng") && valor !== actual[key]) {
+      quitarNombreMapa(nueva);
+    }
+    cambiarMuestra(nueva);
   };
 
-  const aplicarUtm = () => {
-    try {
-      const geograficas = convertirUtm(borradorUtm);
-      if (!geograficas) throw new RangeError("Introduce las coordenadas UTM Este y Norte antes de aplicar.");
-      editVersion.current += 1;
-      const nueva = { ...sampleRef.current, ...geograficas };
-      sampleRef.current = nueva;
-      onChange(nueva);
-      setErrors([]);
-    } catch (razon) {
-      setErrors([razon instanceof Error ? razon.message : "Las coordenadas UTM no son válidas."]);
+  const ponerHoy = () => cambiarMuestra({ ...sampleRef.current, fecha: fechaHoyPeru() });
+
+  const quitarNombreMapa = (nueva: SampleData) => {
+    // Una dirección automática pertenece a la posición que la originó.
+    if (nombreMapaRef.current !== null && nueva.punto === nombreMapaRef.current) {
+      nueva.punto = "";
     }
+    nombreMapaRef.current = null;
+  };
+
+  const iniciarSeleccionMapa = () => {
+    seleccionPuntoVersion.current = puntoVersion.current;
+    // El GET de una muestra existente no debe reemplazar una búsqueda en curso.
+    editVersion.current += 1;
+  };
+
+  const cambiarCoordenadas = (latitud: string, longitud: string) => {
+    const actual = sampleRef.current;
+    const nueva = { ...actual, lat: latitud, lng: longitud };
+    if (latitud !== actual.lat || longitud !== actual.lng) quitarNombreMapa(nueva);
+    cambiarMuestra(nueva);
   };
 
   const aplicarNombreMapa = (lugar: string, forzar = false) => {
     const sugerido = lugar.trim().slice(0, 120);
     const actual = sampleRef.current;
     if (!sugerido) return;
-    // Nunca reemplazar escritura manual. Sí se puede actualizar una etiqueta
-    // que se originó automáticamente en una selección anterior del mapa.
-    if (!forzar && actual.punto.trim() && actual.punto !== nombreMapaRef.current) return;
+    // La selección explícita actualiza el nombre, salvo si el usuario editó
+    // el campo mientras esperaba el resultado de esa selección.
+    if (!forzar && puntoVersion.current !== seleccionPuntoVersion.current) return;
     nombreMapaRef.current = sugerido;
-    editVersion.current += 1;
-    const nueva = { ...actual, punto: sugerido };
-    sampleRef.current = nueva;
-    onChange(nueva);
+    cambiarMuestra({ ...actual, punto: sugerido });
   };
 
   const handleContinue = async (event: React.FormEvent) => {
     event.preventDefault();
     const validation: string[] = [];
-    let coordenadas = { lat: sample.lat, lng: sample.lng };
-    if (formatoCoordenadas === "utm") {
-      try {
-        coordenadas = convertirUtm(borradorUtm) ?? { lat: "", lng: "" };
-      } catch (razon) {
-        validation.push(razon instanceof Error ? razon.message : "Las coordenadas UTM no son válidas.");
-      }
-    }
+    const coordenadas = { lat: sample.lat, lng: sample.lng };
     if (!sample.codigo.trim()) validation.push("El código de muestra es obligatorio.");
     if (!sample.fecha) validation.push("La fecha de colecta es obligatoria.");
     if (!sample.punto.trim()) validation.push("El punto de monitoreo es obligatorio.");
@@ -219,18 +163,12 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
       />
       <Stepper current={1} />
 
-      <div className="mb-6 border-l-2 border-[var(--petrol)] bg-[var(--paper-soft)] px-4 py-3 text-sm leading-relaxed">
-        <strong>¿Cuál es la diferencia?</strong> Una <strong>muestra</strong> identifica el material recolectado, su fecha y su punto de monitoreo.
-        Un <strong>lote</strong> agrupa hasta 100 micrografías de esa muestra para procesarlas juntas.
-        La misma muestra puede tener varios lotes de imágenes.
-      </div>
-
       <form onSubmit={handleContinue} noValidate className="border border-[var(--line-strong)] p-6 md:p-8">
         <div className="grid gap-6 sm:grid-cols-2">
           <Field label="Código de muestra" required>
             <input
               value={sample.codigo}
-              onChange={set("codigo")}
+              onChange={(event) => set("codigo", event)}
               placeholder="MOQ-2026-019"
               className={`${inputCls} font-mono-sci`}
               disabled={saving}
@@ -239,7 +177,7 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
           </Field>
           <Field label="Fecha de colecta" required>
             <div className="flex items-stretch gap-2">
-              <input value={sample.fecha} onChange={set("fecha")} type="date" className={`${inputCls} min-w-0 flex-1`} disabled={saving} />
+              <input value={sample.fecha} onChange={(event) => set("fecha", event)} type="date" className={`${inputCls} min-w-0 flex-1`} disabled={saving} />
               <button type="button" onClick={ponerHoy} className={`${btnGhost} shrink-0 px-4`} disabled={saving} aria-label="Usar fecha de hoy en Perú">Hoy</button>
             </div>
           </Field>
@@ -247,10 +185,10 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
         <div className="mt-6">
           <div className="grid gap-4 sm:grid-cols-2 sm:items-start sm:gap-6">
             <div className="min-w-0">
-              <Field label="Punto de monitoreo" required hint="Puedes escribirlo o seleccionar un punto en el mapa. La dirección obtenida será aproximada.">
+              <Field label="Punto de monitoreo" required hint="Puedes escribirlo o completarlo con una ubicación aproximada del mapa.">
                 <input
                   value={sample.punto}
-                  onChange={set("punto")}
+                  onChange={(event) => set("punto", event)}
                   placeholder="Ej.: Carumas"
                   className={inputCls}
                   disabled={saving}
@@ -274,18 +212,26 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
                 <span>{mapaAbierto ? "Ocultar Google Maps" : "Seleccionar ubicación en Google Maps"}</span>
               </button>
               <p className="mt-1.5 text-xs text-[var(--ink-soft)]/80">
-                Elige un punto para completar la ubicación y sugerir una dirección aproximada.
+                Elige un punto para actualizar las coordenadas y completar el nombre aproximado.
               </p>
             </div>
           </div>
           {mapaAbierto && (
             <div id="selector-mapa-muestra" className="mt-4">
-              <Suspense fallback={<p role="status" className="mt-3 text-sm text-[var(--ink-soft)]">Preparando el selector de ubicación…</p>}>
+              <Suspense fallback={
+                <div role="status" className="mt-4 space-y-3 border border-[var(--line-strong)] p-4 md:p-5">
+                  <span className="sr-only">Preparando el selector de ubicación…</span>
+                  <Skeleton className="h-7 w-48 motion-reduce:animate-none" aria-hidden="true" />
+                  <Skeleton className="h-10 w-full motion-reduce:animate-none" aria-hidden="true" />
+                  <Skeleton className="h-72 w-full motion-reduce:animate-none sm:h-96" aria-hidden="true" />
+                </div>
+              }>
                 <GoogleMapPicker
                   latitude={sample.lat}
                   longitude={sample.lng}
                   place={sample.punto}
                   disabled={saving}
+                  onSelectionStart={iniciarSeleccionMapa}
                   onCoordinatesChange={cambiarCoordenadas}
                   onPlaceSuggested={(lugar) => aplicarNombreMapa(lugar)}
                   onUseSuggestedPlace={(lugar) => aplicarNombreMapa(lugar, true)}
@@ -296,58 +242,20 @@ export default function NuevaMuestraPage({ sample, onChange, onNavigate }: Props
         </div>
         <fieldset className="mt-6 border border-[var(--line)] p-4 sm:p-5">
           <legend className="px-2 font-mono-sci text-[11px] uppercase tracking-[0.14em] text-[var(--ink)]">Coordenadas del punto de muestreo (opcional)</legend>
-          <div className="mb-5 flex flex-wrap gap-4 text-sm">
-            <label className="inline-flex cursor-pointer items-center gap-2">
-              <input type="radio" name="formato-coordenadas" value="geograficas" checked={formatoCoordenadas === "geograficas"} onChange={() => elegirFormato("geograficas")} disabled={saving} />
-              Geográficas (Latitud / Longitud)
-            </label>
-            <label className="inline-flex cursor-pointer items-center gap-2">
-              <input type="radio" name="formato-coordenadas" value="utm" checked={formatoCoordenadas === "utm"} onChange={() => elegirFormato("utm")} disabled={saving} />
-              UTM (Este / Norte)
-            </label>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Latitud · Norte (+) / Sur (−)" hint={`Grados decimales entre -90 y 90. ${rumbo(sample.lat, "Sur (S)", "Norte (N)")}`}>
+              <input value={sample.lat} onChange={(event) => set("lat", event)} placeholder="-16.72" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
+            </Field>
+            <Field label="Longitud · Este (+) / Oeste (−)" hint={`Grados decimales entre -180 y 180. ${rumbo(sample.lng, "Oeste (O)", "Este (E)")}`}>
+              <input value={sample.lng} onChange={(event) => set("lng", event)} placeholder="-70.69" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
+            </Field>
           </div>
-          {formatoCoordenadas === "geograficas" ? (
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Field label="Latitud · Norte (+) / Sur (−)" hint={`Grados decimales entre -90 y 90. ${rumbo(sample.lat, "Sur (S)", "Norte (N)")}`}>
-                <input value={sample.lat} onChange={set("lat")} placeholder="-16.72" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
-              </Field>
-              <Field label="Longitud · Este (+) / Oeste (−)" hint={`Grados decimales entre -180 y 180. ${rumbo(sample.lng, "Oeste (O)", "Este (E)")}`}>
-                <input value={sample.lng} onChange={set("lng")} placeholder="-70.69" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
-              </Field>
-            </div>
-          ) : (
-            <>
-              <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-                <Field label="Este (Easting), m" hint="Metros hacia el Este. No es longitud.">
-                  <input value={borradorUtm.este} onChange={(e) => setBorradorUtm((actual) => ({ ...actual, este: e.target.value }))} placeholder="228998.38" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
-                </Field>
-                <Field label="Norte (Northing), m" hint="Metros hacia el Norte. No es latitud.">
-                  <input value={borradorUtm.norte} onChange={(e) => setBorradorUtm((actual) => ({ ...actual, norte: e.target.value }))} placeholder="8184121.25" inputMode="decimal" className={`${inputCls} font-mono-sci`} disabled={saving} />
-                </Field>
-                <Field label="Huso UTM" hint="Entre 1 y 60. Arequipa: 19.">
-                  <input value={borradorUtm.huso} onChange={(e) => setBorradorUtm((actual) => ({ ...actual, huso: e.target.value }))} type="number" min="1" max="60" className={`${inputCls} font-mono-sci`} disabled={saving} />
-                </Field>
-                <Field label="Hemisferio" hint="Norte o Sur del Ecuador.">
-                  <select value={borradorUtm.hemisferio} onChange={(e) => setBorradorUtm((actual) => ({ ...actual, hemisferio: e.target.value as "N" | "S" }))} className={`${inputCls} font-mono-sci`} disabled={saving}>
-                    <option value="S">Sur (S)</option>
-                    <option value="N">Norte (N)</option>
-                  </select>
-                </Field>
-              </div>
-              <div className="mt-4 flex flex-wrap items-center gap-4">
-                <button type="button" onClick={aplicarUtm} className={`${btnGhost} px-4`} disabled={saving}>Aplicar coordenadas UTM al mapa</button>
-                <p className="max-w-lg text-xs leading-relaxed text-[var(--ink-soft)]">
-                  Sistema WGS84. Al guardar se convertirán automáticamente a latitud y longitud sin cambiar los datos existentes de la muestra.
-                </p>
-              </div>
-            </>
-          )}
         </fieldset>
         <div className="mt-6">
           <Field label="Observaciones">
             <textarea
               value={sample.obs}
-              onChange={set("obs")}
+              onChange={(event) => set("obs", event)}
               rows={3}
               maxLength={300}
               placeholder="Condiciones de colecta e iluminación (opcional)"

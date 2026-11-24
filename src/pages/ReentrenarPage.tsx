@@ -11,6 +11,8 @@ import {
   type ModeloDisponible,
 } from "../lib/api";
 import { formatDate } from "../lib/format";
+import { DatasetRowsSkeleton } from "../components/ViewSkeleton";
+import { Skeleton } from "../components/ui/skeleton";
 
 function explicarError(reason: unknown): string {
   return reason instanceof ApiError || reason instanceof Error
@@ -128,9 +130,9 @@ export default function ReentrenarPage({ datasetIdInicial: _datasetIdInicial }: 
       <section className="grid gap-px border border-[var(--line-strong)] bg-[var(--line-strong)] md:grid-cols-2">
         <div className="bg-[var(--paper)] p-6 md:p-8">
           <p className="font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">Modelo activo</p>
-          <h2 className="mt-3 break-words font-display text-3xl">{cargando ? "Consultando…" : actual?.nombre || "No disponible"}</h2>
+          {cargando ? <div role="status" className="mt-3"><span className="sr-only">Consultando…</span><Skeleton aria-hidden="true" className="h-9 w-48 rounded-sm bg-[var(--line)] motion-reduce:animate-none" /></div> : <h2 className="mt-3 break-words font-display text-3xl">{actual?.nombre || "No disponible"}</h2>}
           <p className="mt-2 font-mono-sci text-xs text-[var(--petrol)]">
-            {actual ? `Versión ${actual.version} · ${actual.origen === "PREDETERMINADO" ? "Incluido con Django" : "Checkpoint importado"}` : "No se pudo identificar el modelo activo"}
+            {actual ? `Versión ${actual.version} · ${actual.origen === "PREDETERMINADO" ? "Incluido con Django" : "Checkpoint importado"}` : cargando ? "" : "No se pudo identificar el modelo activo"}
           </p>
           <p className="mt-4 text-sm text-[var(--ink-soft)]">
             Al cambiar el modelo, sus pesos se aplican a los siguientes análisis. Las detecciones y reportes anteriores se mantienen intactos.
@@ -167,6 +169,7 @@ export default function ReentrenarPage({ datasetIdInicial: _datasetIdInicial }: 
           <p className="mt-5 border border-[var(--line-strong)] p-5 text-sm">No se encontraron modelos. Comprueba la configuración del servidor.</p>
         )}
         <div className="mt-5 space-y-4">
+          {cargando && <div role="status" aria-busy="true"><span className="sr-only">Consultando catálogo de modelos…</span><DatasetRowsSkeleton count={2} /></div>}
           {modelos.map((modelo) => (
             <article key={modelo.id} className="border border-[var(--line-strong)] bg-[var(--paper)] p-5">
               <div className="flex flex-wrap items-start justify-between gap-4">
