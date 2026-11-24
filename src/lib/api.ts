@@ -58,6 +58,9 @@ export type Particula = {
   clase_n2: string | null;
   confianza_n2: string | null;
   clase_n3: string;
+  color_automatico?: string | null;
+  fecha_revision_color?: string | null;
+  calibracion_verificada?: boolean;
   confianza_n3: string;
   clase_n4: string;
   confianza_n4: string;
@@ -614,6 +617,14 @@ export function listarAnalisis(filters: { estado?: string; fecha_desde?: string;
 
 export function obtenerAnalisis(id: number, signal?: AbortSignal): Promise<Analisis> {
   return apiRequest<Analisis>(`/analisis/${id}/`, { signal, apiTarget: "analisis" });
+}
+
+export function revisarColorParticula(id: number, color: string): Promise<Particula> {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El identificador de la partícula no es válido.");
+  return apiRequest<Particula>(`/particulas/${id}/color/`, {
+    method: "PATCH",
+    body: JSON.stringify({ color }),
+  });
 }
 
 export function obtenerReporte(id: number): Promise<Reporte> {

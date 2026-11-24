@@ -8,7 +8,7 @@ const nombre = (grupo: GrupoTamano) => grupo.clase === "FIBRA" ? "Fibras" : "Fra
 
 export function CoberturaMediciones({ grupos }: { grupos: GrupoTamano[] }) {
   return <div className="space-y-5">
-    <p className="text-xs leading-relaxed text-[var(--ink-soft)]">Porcentaje de partículas contabilizadas de cada morfología con tamaño 2D válido. Las partículas no evaluadas o excluidas por la regla de casillas no forman parte del denominador.</p>
+    <p className="text-xs leading-relaxed text-[var(--ink-soft)]">Porcentaje de partículas contabilizadas de cada morfología con tamaño 2D calculable a partir de geometría y escala válidas. Esto no acredita una calibración verificada. Las partículas no evaluadas o excluidas por la regla de casillas no forman parte del denominador.</p>
     <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
       <span><i aria-hidden="true" className="mr-2 inline-block h-3 w-3 bg-[var(--petrol)]" />Medida válida</span>
       <span><i aria-hidden="true" className="mr-2 inline-block h-3 w-3 border border-[var(--line-strong)] bg-[var(--paper-soft)]" />Sin medida válida</span>

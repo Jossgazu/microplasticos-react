@@ -5,32 +5,46 @@ export type ParticleRow = Particula & { id_analisis: number; imagen: string; ima
 export const UMBRAL_REVISION = 0.4;
 
 export function numeroValido(valor: string | number | null | undefined): number | null {
-  if (valor === null || valor === undefined || valor === "") return null;
+  if (valor === null || valor === undefined || (typeof valor === "string" && !valor.trim())) return null;
   const numero = Number(valor);
   return Number.isFinite(numero) ? numero : null;
 }
 
 /**
  * Lado mayor de la caja de detección en µm (NO longitud de trayectoria de una fibra).
- * El área persistida por YOLO es el área rectangular en píxeles por escala²,
- * por lo que esta escala puede recuperarse sin asumir un µm/px global nuevo.
- * Si faltan coordenadas o medición, no se inventa un valor.
+ * Solo utiliza la escala almacenada; el área puede proceder de una máscara.
  */
 export function longitudCajaUm(particula: Pick<Particula, "area_um2" | "bbox_xyxy" | "escala_um_por_pixel">): number | null {
-  const area = numeroValido(particula.area_um2);
+  return dimensionesCajaUm(particula)?.[0] ?? null;
+}
+
+export function dimensionesCajaUm(particula: Pick<Particula, "bbox_xyxy" | "escala_um_por_pixel">): [number, number] | null {
   const bbox = particula.bbox_xyxy;
-  if (area === null || area <= 0 || !bbox || bbox.length !== 4 || !bbox.every(Number.isFinite)) return null;
+  if (!Array.isArray(bbox) || bbox.length !== 4 || !bbox.every(Number.isFinite)) return null;
   const anchoPx = bbox[2] - bbox[0];
   const altoPx = bbox[3] - bbox[1];
   if (anchoPx <= 0 || altoPx <= 0) return null;
-  // Los análisis con máscara tienen área segmentada, NO área de caja.
-  // Usar la escala persistida evita inferirla erróneamente del área de máscara.
   const escala = numeroValido(particula.escala_um_por_pixel);
-  const umPorPixelEstimado = escala && escala > 0
-    ? escala
-    : Math.sqrt(area / (anchoPx * altoPx));
-  const longitud = Math.max(anchoPx, altoPx) * umPorPixelEstimado;
-  return Number.isFinite(longitud) && longitud > 0 ? longitud : null;
+  if (escala === null || escala <= 0) return null;
+  const largo = Math.max(anchoPx, altoPx) * escala;
+  const ancho = Math.min(anchoPx, altoPx) * escala;
+  return [largo, ancho].every(v => Number.isFinite(v) && v > 0) ? [largo, ancho] : null;
+}
+
+export function diametroEquivalenteUm(particula: Particula): number | null {
+  const vertices = particula.segmentacion_xy;
+  const escala = numeroValido(particula.escala_um_por_pixel);
+  const area = numeroValido(particula.area_um2);
+  if (escala === null || escala <= 0 || area === null || area <= 0 ||
+      !Array.isArray(vertices) || vertices.length < 3 ||
+      !vertices.every(v => Array.isArray(v) && v.length === 2 && v.every(Number.isFinite))) return null;
+  const dobleArea = vertices.reduce((total, [x, y], i) => {
+    const [nx, ny] = vertices[(i + 1) % vertices.length];
+    return total + x * ny - nx * y;
+  }, 0);
+  if (!Number.isFinite(dobleArea) || dobleArea === 0) return null;
+  const diametro = 2 * Math.sqrt(area / Math.PI);
+  return Number.isFinite(diametro) && diametro > 0 ? diametro : null;
 }
 
 export function mediana(valores: number[]): number | null {

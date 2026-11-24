@@ -16,7 +16,7 @@ const colorCategoria: Record<string, string> = {
   ROJO: "#c53b39", AZUL: "#346db2", VERDE: "#388148",
   AMARILLO: "#dfae29", NARANJA: "#d97b29", CIAN: "#35a3a9",
   MAGENTA: "#a04c98", VIOLETA: "#7651ab", NEGRO: "#202529",
-  GRIS: "#878f94", BLANCO: "#fafafa", MARRON: "#8e593a",
+  GRIS: "#878f94", BLANCO: "#fafafa", MARRON: "#8e593a", TRANSPARENTE: "#d8d2c4",
   INDETERMINADO: "#a5adb0", SIN_CLASIFICAR: "#a5adb0",
 };
 const paletaAlterna = ["#57789b", "#a36162", "#7462a2", "#7c904a"];

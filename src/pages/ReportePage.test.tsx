@@ -5,15 +5,16 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, obtenerDataset, exportar, exportarPdf, exportarSeleccion, descargarImagen } = vi.hoisted(() => ({
+const { obtener, obtenerDataset, exportar, exportarPdf, exportarSeleccion, descargarImagen, revisarColor } = vi.hoisted(() => ({
   obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
-  exportarSeleccion: vi.fn(), descargarImagen: vi.fn(),
+  exportarSeleccion: vi.fn(), descargarImagen: vi.fn(), revisarColor: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   obtenerAnalisis: obtener, obtenerDatasetAnalisis: obtenerDataset,
   descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf, descargarSeleccionDataset: exportarSeleccion,
   descargarImagenProtegida: descargarImagen,
+  revisarColorParticula: revisarColor,
 }));
 vi.mock("../components/ReportCharts", () => ({
   PastelColores: ({ data, total }: { data: { clase: string; cantidad: number }[]; total: number }) =>
@@ -36,7 +37,7 @@ const baseParticle: Particula = {
   area_um2: "125.50", perimetro_um: "44.20", circularidad: "0.7200",
   convexidad: "0.9100", clase_n1: "NO_DETERMINADO", confianza_n1: "0.95",
   clase_n2: null, confianza_n2: null, clase_n3: "AZUL", confianza_n3: "0.80",
-  clase_n4: "FIBRA", confianza_n4: "0.35", bbox_xyxy: [10, 20, 45, 75],
+  clase_n4: "FIBRA", confianza_n4: "0.35", bbox_xyxy: [10, 20, 45, 75], escala_um_por_pixel: "0.5",
 };
 
 function analysis(id = 110, particles: Particula[] = [baseParticle]): Analisis {
@@ -82,7 +83,7 @@ function modoSeleccion() {
 
 beforeEach(() => {
   obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
-  exportarSeleccion.mockReset(); descargarImagen.mockReset();
+  exportarSeleccion.mockReset(); descargarImagen.mockReset(); revisarColor.mockReset();
   obtener.mockImplementation(async (id: number) => analysis(id));
   obtenerDataset.mockImplementation(async (id: number) => ({
     id_dataset: id, id_muestra: 18,
@@ -814,6 +815,29 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(casillaExportacion(5, 1).checked).toBe(false);
     expect(casillaExportacion(6, 1).checked).toBe(false);
     expect(screen.getByText("0 de 2 detecciones seleccionadas para exportación")).toBeTruthy();
+  });
+
+  it("guarda una revisión visual de color y conserva la clasificación automática", async () => {
+    const original = { ...baseParticle, calibracion_verificada: false, color_automatico: null };
+    obtener.mockResolvedValue(analysis(110, [original]));
+    revisarColor.mockResolvedValue({
+      ...original, clase_n3: "TRANSPARENTE", color_automatico: "AZUL",
+      fecha_revision_color: "2026-11-24T08:00:00Z",
+    });
+    render(<ReportePage analysisIds={[110]} />);
+    await screen.findByText("QA-18");
+    fireEvent.click(screen.getByRole("button", { name: "Cargó imagen QA" }));
+    fireEvent.click(cajaParticula(5));
+    const selector = screen.getByLabelText("Revisar color visualmente");
+    expect(within(selector).getByRole("option", { name: "Marrón" })).toBeTruthy();
+    fireEvent.change(selector, { target: { value: "TRANSPARENTE" } });
+    expect(revisarColor).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Guardar color" }));
+    await screen.findByText("Color guardado.");
+    expect(revisarColor).toHaveBeenCalledWith(5, "TRANSPARENTE");
+    expect(screen.getByText("Transparente · Revisado")).toBeTruthy();
+    expect(screen.getByText(/Color automático:/).textContent).toContain("Azul");
+    expect(screen.getByText(/Nominal, calibración no verificada/)).toBeTruthy();
   });
 
   it("navega con botones anterior/siguiente, deshabilita extremos y sincroniza tabla sin cambiar distribución del lote", async () => {

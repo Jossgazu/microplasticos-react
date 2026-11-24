@@ -1,6 +1,6 @@
 # Plan de validación metrológica contra mediciones del instituto
 
-Estado: diagnóstico preliminar y plan de comparación. No altera mediciones ni inferencia en producción.
+Estado: auditoría preliminar de registros y mejoras de software en ramas de desarrollo. No altera datos ni modelo en producción.
 
 ## Referencia y hallazgos preliminares
 
@@ -39,4 +39,22 @@ Tabla de laboratorio adjunta por el investigador: 180 registros (163 fibras y 17
 - 180 filas trazadas como pareja verificada, no encontrada o ambigua (sin inventar correspondencias).
 - Conversiones aritméticas correctas y unidades del volumen aclaradas por el instituto.
 - Métricas de exactitud con denominadores y tolerancias acordadas; no afirmar exactitud solo por coincidencia de formato de exportación.
-- La validación de registros de producción queda pendiente de acceso autorizado y de identificación de la muestra/lote y originales.
+- El acceso de auditoría de solo lectura permitió localizar registros candidatos; permanece pendiente confirmar la identidad de las imágenes y partículas originales.
+
+## Auditoría de registros (24/11/2026)
+
+La consulta restringida por nombres compatibles con posiciones de laboratorio devolvió 223 análisis, 402 detecciones y 16 lotes. No representa la totalidad de la base. Las 402 detecciones tenían contorno, fuente de color MASCARA y escala almacenada de 1 µm/píxel; esto no demuestra calibración del microscopio. Se localizaron 90 de 92 posiciones de referencia por nombre; no se han establecido parejas físicas individuales.
+
+La distribución recuperada fue 193 AZUL, 172 ROJO, 23 GRIS, 12 MAGENTA y 2 AMARILLO. La referencia incluye 119 transparentes. Estos conjuntos no están emparejados y no constituyen una matriz de confusión ni permiten estimar precisión de color o dimensional.
+
+## Mejoras de software
+
+- La categoría MARRON se incorpora en el posprocesamiento RGB/HSV sin cambios al checkpoint: matiz de 15 a menos de 50 grados, máximo RGB inferior a 185 y saturación de al menos 0,25, después de excluir negro y tonos neutros. Es una heurística de apariencia, no una clasificación óptica validada.
+- TRANSPARENTE se admite mediante revisión explícita del propietario en el visor de la imagen. El RGB medio no mide transmisión óptica. La revisión conserva el resultado automático inicial, RGB y geometría; registra fecha de revisión y usa la categoría revisada en tablas, gráficos y exportaciones. No reclasifica los históricos automáticamente.
+- Las dimensiones de caja requieren exclusivamente escala individual positiva y finita. No se deduce escala del cociente área de máscara/área de caja. El diámetro equivalente de máscara requiere contorno de área no nula, área física positiva y escala válida. Se usa el área persistida sin multiplicar nuevamente por la escala.
+- El parámetro UM_POR_PIXEL admite hasta seis decimales para que la escala almacenada coincida con la empleada en la inferencia. La bandera UM_POR_PIXEL_VERIFICADA es falsa por defecto y los históricos quedan como no verificados. Solo debe activarse con calibración documentada y configuración óptica aplicable a las imágenes; no acredita por sí sola concordancia con la referencia.
+- La web muestra el estado de escala en la inspección. Cobertura y ECDF distinguen medidas calculables de exactitud experimental. El PDF identifica cuántas detecciones no tienen escala válida y cuántas tienen escala no verificada.
+- CSV y PDF conservan el formato de laboratorio de diez columnas: lado mayor/menor del bbox en µm (tres decimales), conversión directa a mm (seis decimales) y volumen no determinado. Se conserva la selección de partículas y los formatos históricos.
+- La definición de longitud de eje y diámetro transversal de fibras no se ha sustituido automáticamente por Feret o caja rotada: la geometría 2D de los contornos disponibles no basta para validar el método del instituto. Es necesaria una comparación con originales, escala y protocolo antes de cambiar esa definición.
+
+La migración de backend 0018 agrega metadatos de color y calibración con valores iniciales no verificados, sin recalcular medidas ni modificar pesos. El backend y su migración deben estar disponibles antes de publicar el frontend que permite guardar revisiones.

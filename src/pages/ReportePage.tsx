@@ -6,11 +6,11 @@ import ImagenProtegida from "../components/ImagenProtegida";
 import ViewSkeleton from "../components/ViewSkeleton";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, descargarSeleccionDataset, listarDatasetsAnalisis,
-  obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
+  obtenerDatasetAnalisis, obtenerAnalisis, revisarColorParticula, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
-import { filasDeParticulas, longitudCajaUm, numeroValido, UMBRAL_REVISION } from "../lib/reporte";
+import { diametroEquivalenteUm, dimensionesCajaUm, filasDeParticulas, longitudCajaUm, numeroValido, UMBRAL_REVISION } from "../lib/reporte";
 import { estadisticasDelLote } from "../lib/estadisticasLote";
 
 const PAGE_SIZE = 20;
@@ -123,16 +123,10 @@ function medidasCaja(particula: Particula): { largoPx: number; anchoPx: number; 
   const [x1, y1, x2, y2] = particula.bbox_xyxy;
   const largoPx = Math.max(x2 - x1, y2 - y1);
   const anchoPx = Math.min(x2 - x1, y2 - y1);
-  const escala = numeroValido(particula.escala_um_por_pixel);
-  if (escala === null || escala <= 0) return { largoPx, anchoPx, largoUm: null, anchoUm: null, diametroUm: null };
-  const area = numeroValido(particula.area_um2);
-  const vertices = particula.segmentacion_xy;
-  const diametroUm = Array.isArray(vertices) && vertices.length >= 3 && vertices.every((p) =>
-    p.length === 2 && p.every(Number.isFinite)) && area !== null && area > 0
-    ? 2 * Math.sqrt(area / Math.PI) : null;
+  const dimensiones = dimensionesCajaUm(particula);
   return {
-    largoPx, anchoPx, largoUm: largoPx * escala, anchoUm: anchoPx * escala,
-    diametroUm,
+    largoPx, anchoPx, largoUm: dimensiones?.[0] ?? null, anchoUm: dimensiones?.[1] ?? null,
+    diametroUm: diametroEquivalenteUm(particula),
   };
 }
 
@@ -325,6 +319,50 @@ function SeccionCabecera({ numeroSeccion, titulo, descripcion }: {
       <h2 className="font-display text-[clamp(1.5rem,2.5vw,2.1rem)] leading-tight text-[var(--ink)]">{titulo}</h2>
       <p className="mt-1.5 max-w-3xl text-[13px] leading-relaxed text-[var(--ink-soft)]">{descripcion}</p>
     </div>
+  </div>;
+}
+
+const categoriasColor = ["TRANSPARENTE", "MARRON", "AZUL", "ROJO", "VERDE", "AMARILLO", "NEGRO", "BLANCO", "GRIS", "CIAN", "MAGENTA", "VIOLETA", "NARANJA", "INDETERMINADO", "OTRO"];
+const etiquetaColor = (color: string) => color === "MARRON" ? "Marrón" : titleCase(color);
+
+function RevisionColor({ particula, onSaved, soloLectura }: {
+  particula: Particula; onSaved: (p: Particula) => void; soloLectura: boolean;
+}) {
+  const [color, setColor] = useState(particula.clase_n3);
+  const [guardando, setGuardando] = useState(false);
+  const [mensaje, setMensaje] = useState("");
+  const [fallo, setFallo] = useState(false);
+  async function guardar() {
+    setGuardando(true);
+    setMensaje("");
+    setFallo(false);
+    try {
+      const revisada = await revisarColorParticula(particula.id_particula, color);
+      onSaved(revisada);
+      setMensaje("Color guardado.");
+    } catch (err) {
+      setFallo(true);
+      setMensaje(err instanceof Error ? err.message : "No se pudo guardar el color.");
+    } finally {
+      setGuardando(false);
+    }
+  }
+  return <div className="space-y-2 border-t border-[var(--line)] pt-3 text-xs">
+    <p>Color automático: <strong>{etiquetaColor(particula.color_automatico ?? particula.clase_n3)}</strong></p>
+    {particula.fecha_revision_color && <p>Revisión visual: <strong>{etiquetaColor(particula.clase_n3)}</strong></p>}
+    {!soloLectura && particula.calibracion_verificada !== undefined && <>
+      <label className="block font-semibold" htmlFor="revision-color">Revisar color visualmente</label>
+      <select id="revision-color" className="w-full rounded border border-[var(--line)] bg-transparent p-2" value={color} disabled={guardando}
+        onChange={e => { setColor(e.target.value); setMensaje(""); }}>
+        {!categoriasColor.includes(color) && <option value={color}>{etiquetaColor(color)}</option>}
+        {categoriasColor.map(c => <option key={c} value={c}>{etiquetaColor(c)}</option>)}
+      </select>
+      <p className="text-[var(--ink-soft)]">Transparente requiere inspección visual de la imagen original; no se deduce del RGB.</p>
+      <button type="button" className="rounded bg-[var(--petrol)] px-3 py-2 text-white disabled:opacity-50" disabled={guardando || color === particula.clase_n3} onClick={guardar}>
+        {guardando ? "Guardando…" : "Guardar color"}
+      </button>
+    </>}
+    {mensaje && <p role={fallo ? "alert" : "status"}>{mensaje}</p>}
   </div>;
 }
 
@@ -1108,12 +1146,20 @@ export default function ReportePage({
                   <p>Caja delimitadora: <strong>{numero.format(dimensionesSeleccion.largoPx)} × {numero.format(dimensionesSeleccion.anchoPx)} px</strong></p>
                   <p>Longitud × ancho de caja: <strong>{dimensionesSeleccion.largoUm !== null
                     ? `${numero.format(dimensionesSeleccion.largoUm)} × ${numero.format(dimensionesSeleccion.anchoUm!)} µm*`
-                    : "Sin escala calibrada"}</strong></p>
+                    : "Sin escala válida"}</strong></p>
                   <p>Diámetro circular equivalente 2D (máscara): <strong>{dimensionesSeleccion.diametroUm !== null
                     ? `${numero.format(dimensionesSeleccion.diametroUm)} µm*` : "No determinado (requiere máscara y escala)"}</strong></p>
-                  <p className="text-[var(--ink-soft)]">Diámetro 2D equivalente calculado a partir del área de máscara registrada; no representa un diámetro físico tridimensional. Longitud y ancho corresponden a la caja calibrada.</p>
+                  <p className="text-[var(--ink-soft)]">Diámetro 2D equivalente calculado a partir del área de máscara registrada; no representa un diámetro físico tridimensional. Longitud y ancho corresponden a la caja.</p>
                 </div>}
+                <p className="text-xs text-[var(--ink-soft)]">Escala: {numeroValido(marcada.escala_um_por_pixel) !== null && Number(marcada.escala_um_por_pixel) > 0
+                  ? `${marcada.escala_um_por_pixel} µm/píxel · ${marcada.calibracion_verificada ? "Calibración verificada" : "Nominal, calibración no verificada"}`
+                  : "Sin escala válida"}</p>
                 <ColorMedido rgb={marcada.color_rgb} mascara={marcada.fuente_color === "MASCARA"} />
+                <RevisionColor key={marcada.id_particula} particula={marcada} soloLectura={admin} onSaved={revisada =>
+                  setDetails(prev => prev.map(a => a.particulas.some(p => p.id_particula === revisada.id_particula)
+                    ? { ...a, particulas: a.particulas.map(p => p.id_particula === revisada.id_particula
+                      ? { ...p, clase_n3: revisada.clase_n3, color_automatico: revisada.color_automatico, fecha_revision_color: revisada.fecha_revision_color }
+                      : p) } : a))} />
                 {poligonoValido ? <details className="border-t border-[var(--line)] py-3">
                   <summary className="cursor-pointer text-xs font-semibold text-[var(--petrol)]">Ver coordenadas de segmentación ({poligono!.length} vértices en píxeles)</summary>
                   <p className="mt-2 text-xs text-[var(--ink-soft)]">Cada par es (x, y) en la imagen original, empezando en la esquina superior izquierda.</p>
@@ -1261,7 +1307,7 @@ export default function ReportePage({
                 <td className="px-4 py-4 font-mono-sci text-xs tabular-nums">{longitudCajaUm(particle) === null ? "—" : numero.format(longitudCajaUm(particle)!)}</td>
                 <td className="px-4 py-3 text-sm"><div className="space-y-1">
                   <ColorMedido rgb={particle.color_rgb} mascara={particle.fuente_color === "MASCARA"} />
-                  <span className="block text-[10px] text-[var(--ink-soft)]">{particle.clase_n3 ? titleCase(particle.clase_n3) : "—"}</span>
+                  <span className="block text-[10px] text-[var(--ink-soft)]">{particle.clase_n3 ? etiquetaColor(particle.clase_n3) : "—"}{particle.fecha_revision_color ? " · Revisado" : ""}</span>
                 </div></td>
               </tr>)}
             </tbody>
@@ -1329,7 +1375,7 @@ export default function ReportePage({
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 02 / Caracterización dimensional</p>
             <h3 className="mt-2 font-display text-2xl">Distribución de tamaños por morfología</h3>
             <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">
-              Magnitudes 2D distintas y separadas: para fibras, lado mayor de la caja calibrada;
+              Magnitudes 2D distintas y separadas: para fibras, lado mayor de la caja con escala registrada;
               para fragmentos, diámetro de círculo equivalente al área segmentada.
               Sin máscara o escala no se calcula diámetro, y nunca se infiere espesor ni volumen.
             </p>
@@ -1381,8 +1427,8 @@ export default function ReportePage({
           </div>
           <div className="grid gap-5 text-xs leading-[1.8] text-[var(--ink-soft)] sm:grid-cols-2">
             <p><strong className="font-semibold text-[var(--ink)]">Alcance.</strong> Las detecciones y clasificaciones son resultados del modelo de visión computacional; no constituyen confirmación química del material.</p>
-            <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja, según los datos disponibles.</p>
-            <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de píxeles de la máscara cuando se dispone de segmentación y, en otro caso, del recorte de caja, que puede incluir fondo.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Medidas.</strong> La longitud reportada representa el lado mayor de la caja delimitadora; no la longitud real de una fibra. Las áreas pueden proceder de máscara o caja. Las dimensiones requieren una escala registrada; su exactitud depende de la calibración del microscopio.</p>
+            <p><strong className="font-semibold text-[var(--ink)]">Color.</strong> El RGB procede de la máscara o del recorte de caja. Marrón es una categoría RGB aproximada; transparente se registra por revisión visual. Las revisiones conservan el color automático original.</p>
             <p><strong className="font-semibold text-[var(--ink)]">Exportaciones CSV y PDF.</strong> Las partículas elegidas se presentan en diez columnas y en los grupos Posición, Conteo y Morfología. Altura y diámetro son dimensiones aproximadas de caja cuando existe escala; sus equivalentes en mm se convierten desde µm. El volumen queda vacío si no se dispone de una medición 3D validada. Los archivos históricos pueden carecer del nombre original.</p>
           </div>
         </div>

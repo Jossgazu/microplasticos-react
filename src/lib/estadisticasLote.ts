@@ -1,5 +1,5 @@
 import type { Analisis, Particula } from "./api";
-import { mediana, numeroValido } from "./reporte";
+import { diametroEquivalenteUm, longitudCajaUm, mediana, numeroValido } from "./reporte";
 
 export type CasillaConteo = {
   ordinal: number;
@@ -77,9 +77,8 @@ function evaluarTamano(particula: Particula): EvaluacionTamano {
   if (clase === "FIBRA") {
     if (!bboxValida(particula.bbox_xyxy)) return { valor: null, motivos: [...motivos, "cajaInvalida"] };
     if (escala === null || escala <= 0) return { valor: null, motivos };
-    const [x1, y1, x2, y2] = particula.bbox_xyxy;
-    const largo = Math.max(x2 - x1, y2 - y1) * escala;
-    return Number.isFinite(largo) && largo > 0
+    const largo = longitudCajaUm(particula);
+    return largo !== null
       ? { valor: largo, motivos } : { valor: null, motivos: ["dimensionInvalida"] };
   }
   if (clase === "FRAGMENTO") {
@@ -98,8 +97,8 @@ function evaluarTamano(particula: Particula): EvaluacionTamano {
     const area = numeroValido(particula.area_um2);
     if (area === null || area <= 0) return { valor: null, motivos: [...motivos, "areaInvalida"] };
     if (motivos.length) return { valor: null, motivos };
-    const diametro = 2 * Math.sqrt(area / Math.PI);
-    return Number.isFinite(diametro) && diametro > 0
+    const diametro = diametroEquivalenteUm(particula);
+    return diametro !== null
       ? { valor: diametro, motivos } : { valor: null, motivos: ["dimensionInvalida"] };
   }
   return { valor: null, motivos };
