@@ -1,6 +1,8 @@
 import { PageHeader, btnPrimary } from "../components/app-ui";
 import type { AppView } from "../components/AppShell";
 import GrupoAnalisis from "../components/GrupoAnalisis";
+import { DatasetRowsSkeleton } from "../components/ViewSkeleton";
+import { Skeleton } from "../components/ui/skeleton";
 import { useAuth } from "../auth/context";
 import { usePaginaDataset } from "../hooks/useDatasetQueries";
 
@@ -50,7 +52,7 @@ export default function PanelPage({ onNavigate, onOpenAnalysis, onOpenGroup }: P
           { value: page ? String(imagenesRecientes) : "…", label: "Imágenes en los 5 datasets recientes" },
         ].map((kpi) => (
           <div key={kpi.label} className="bg-[var(--paper)] px-6 py-8">
-            <p className="break-words font-display text-4xl leading-none text-[var(--ink)]">{kpi.value}</p>
+            {loading && kpi.value === "…" ? <Skeleton aria-hidden="true" className="h-10 w-20 rounded-sm bg-[var(--line)] motion-reduce:animate-none" /> : <p className="break-words font-display text-4xl leading-none text-[var(--ink)]">{kpi.value}</p>}
             <p className="mt-3 font-mono-sci text-[10px] uppercase tracking-[0.2em] text-[var(--ink-soft)]">{kpi.label}</p>
           </div>
         ))}
@@ -64,7 +66,7 @@ export default function PanelPage({ onNavigate, onOpenAnalysis, onOpenGroup }: P
           </button>
         </div>
         <div className="mt-5 space-y-4">
-          {loading && <p className="px-5 py-8 text-sm text-[var(--ink-soft)]">Consultando actividad real…</p>}
+          {loading && recientes.length === 0 && <div role="status" aria-busy="true"><span className="sr-only">Consultando actividad real…</span><DatasetRowsSkeleton /></div>}
           {!loading && recientes.length === 0 && <p className="border border-[var(--line-strong)] px-5 py-8 text-sm text-[var(--ink-soft)]">Todavía no hay datasets. Registra una muestra y carga imágenes para comenzar.</p>}
           {recientes.map((dataset) => <GrupoAnalisis key={dataset.id_dataset} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
         </div>

@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth/context";
 import { PageHeader, inputCls, btnGhost, btnPrimary } from "../components/app-ui";
 import GrupoAnalisis from "../components/GrupoAnalisis";
+import { DatasetRowsSkeleton } from "../components/ViewSkeleton";
 import { usePaginaDataset } from "../hooks/useDatasetQueries";
 import {
   ApiError,
@@ -237,7 +238,7 @@ export default function AdminDatasetsAnalisisPage({ onOpenAnalysis, onOpenGroup 
     {feedback && <p role={feedback.tipo === "error" ? "alert" : "status"} className={`mt-5 border-l-2 pl-3 text-sm ${feedback.tipo === "success" ? "border-[var(--petrol)] text-[var(--petrol)]" : "border-[var(--coral)] text-[var(--coral)]"}`}>{feedback.texto}</p>}
     {query.error && <p role="alert" className="mt-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{query.error.message}</p>}
     <div className="mt-6 space-y-4" aria-busy={loading}>
-      {loading && !pageData && <p role="status" className="border border-[var(--line-strong)] p-8 text-center text-sm text-[var(--ink-soft)]">Consultando datasets…</p>}
+      {loading && !pageData && <div role="status" aria-busy="true"><span className="sr-only">Consultando datasets…</span><DatasetRowsSkeleton /></div>}
       {!loading && !pageData?.results.length && <p className="border border-[var(--line-strong)] p-8 text-center text-sm text-[var(--ink-soft)]">No se encontraron datasets.</p>}
       {pageData?.results.map((dataset) => (
         <div key={dataset.id_dataset} className="border border-[var(--line-strong)]">

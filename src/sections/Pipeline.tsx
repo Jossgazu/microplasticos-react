@@ -2,12 +2,12 @@ const STEPS = [
   {
     n: "01",
     title: "Registrar la muestra",
-    body: "Se consignan fecha, punto de monitoreo y coordenadas de la muestra ambiental.",
+    body: "Registra la fecha y el punto de monitoreo. Selecciona la ubicación en Google Maps o escribe las coordenadas en grados decimales.",
   },
   {
     n: "02",
     title: "Cargar las imágenes",
-    body: "Las micrografías se agrupan en un lote vinculado a la muestra para su procesamiento.",
+    body: "Organiza hasta 100 micrografías por lote. Una muestra admite varios lotes independientes; las imágenes se envían de una en una.",
   },
   {
     n: "03",
@@ -17,7 +17,7 @@ const STEPS = [
   {
     n: "04",
     title: "Revisar los hallazgos",
-    body: "El reporte presenta conteos, formas, estimaciones de tamaño y color, además de exportación de registros a CSV.",
+    body: "Compara las imágenes originales y anotadas, consulta las detecciones de cada imagen y sus métricas verificables. Exporta las partículas seleccionadas en CSV o PDF.",
   },
 ];
 
@@ -64,11 +64,11 @@ export default function Pipeline() {
 
         <div className="mt-16 grid gap-6 md:grid-cols-2">
           <figure className="min-w-0 border border-[var(--line-strong)] bg-white p-3">
-            <img src="/images/campo-micrografico-2026.jpg" alt="Campo microscópico de una muestra del proyecto, sin anotaciones visibles del modelo" loading="lazy" className="aspect-[5/3] w-full object-cover object-center" width="1800" height="1350" />
+            <img src="/images/campo-micrografico-2026.jpg" alt="Campo microscópico de una muestra del proyecto, sin anotaciones visibles del modelo" loading="lazy" decoding="async" className="aspect-[4/3] w-full bg-[var(--paper-soft)] object-contain" width="1800" height="1350" />
             <figcaption className="mt-3 flex flex-wrap justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Campo microscópico de referencia</span><span>Validación 2026</span></figcaption>
           </figure>
           <figure className="min-w-0 border border-[var(--line-strong)] bg-white p-3">
-            <img src="/images/analisis-fibra-2026.jpg" alt="Ejemplo reciente del resultado de inferencia, con una fibra candidata resaltada dentro de su caja" loading="lazy" className="aspect-[5/3] w-full object-cover object-[25%_center]" width="1800" height="1350" />
+            <img src="/images/analisis-fibra-2026.jpg" alt="Ejemplo reciente del resultado de inferencia, con una fibra candidata resaltada dentro de su caja" loading="lazy" decoding="async" className="aspect-[4/3] w-full bg-[var(--paper-soft)] object-contain" width="1800" height="1350" />
             <figcaption className="mt-3 flex flex-wrap justify-between gap-2 font-mono-sci text-[10px] uppercase tracking-wider text-[var(--ink-soft)]"><span>Resultado de detección</span><span>Validación 2026</span></figcaption>
           </figure>
         </div>

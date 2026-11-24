@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { PageHeader, inputCls, btnGhost } from "../components/app-ui";
 import GrupoAnalisis from "../components/GrupoAnalisis";
+import { DatasetRowsSkeleton } from "../components/ViewSkeleton";
 import { useAuth } from "../auth/context";
 import { ApiError, descargarResultadosCsv } from "../lib/api";
 import { usePaginaDataset } from "../hooks/useDatasetQueries";
@@ -110,7 +111,7 @@ export default function HistorialPage({ onOpenAnalysis, onOpenGroup }: Props) {
           <button type="button" className={btnGhost} disabled={query.isFetching} onClick={() => void query.refetch()}>Actualizar estados</button>
         </div>
         <div className="mt-4 space-y-4">
-          {loading && !resultado && <p role="status" className="border border-[var(--line-strong)] px-5 py-10 text-center text-sm text-[var(--ink-soft)]">Consultando datasets…</p>}
+          {loading && !resultado && <div role="status" aria-busy="true"><span className="sr-only">Consultando datasets…</span><DatasetRowsSkeleton /></div>}
           {!loading && rows.length === 0 && <p className="border border-[var(--line-strong)] px-5 py-10 text-center text-sm text-[var(--ink-soft)]">No hay datasets que coincidan con los filtros.</p>}
           {rows.map((dataset) => <GrupoAnalisis key={dataset.id_dataset} dataset={dataset} onOpenAnalysis={onOpenAnalysis} onOpenGroup={onOpenGroup} />)}
         </div>

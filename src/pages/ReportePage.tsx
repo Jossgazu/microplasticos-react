@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { PastelColores } from "../components/ReportCharts";
 import { BarrasPorImagen, MapaCalorCasillas, TamanosPorMorfologia } from "../components/GraficosCientificos";
 import ImagenProtegida from "../components/ImagenProtegida";
+import ViewSkeleton from "../components/ViewSkeleton";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, descargarSeleccionDataset, listarDatasetsAnalisis,
   obtenerDatasetAnalisis, obtenerAnalisis, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
@@ -655,11 +656,7 @@ export default function ReportePage({
     });
   }
 
-  if (loading) return <div role="status" className="border-y-2 border-[var(--ink)] px-6 py-10">
-    <p className="font-mono-sci text-xs uppercase tracking-[0.15em] text-[var(--petrol)]">Informe de laboratorio / Consultando registros</p>
-    <p className="mt-4 font-display text-2xl text-[var(--ink)]">Cargando resultados…</p>
-    <p className="mt-2 text-sm text-[var(--ink-soft)]">Recuperando mediciones y datos de procedencia.</p>
-  </div>;
+  if (loading) return <ViewSkeleton view="reporte" />;
   if (!first) return <div role="alert" className="border-l-4 border-[var(--coral)] bg-[var(--paper-soft)] p-6">
     <p className="font-mono-sci text-[10px] uppercase tracking-[0.16em]">No fue posible elaborar el informe</p>
     <p className="mt-2 font-display text-xl">{error || "No se encontró el análisis solicitado."}</p>

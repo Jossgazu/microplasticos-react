@@ -7,6 +7,7 @@ import Pipeline from "../sections/Pipeline";
 import Authors from "../sections/Authors";
 import Footer from "../sections/Footer";
 import AppShell, { type AppView } from "../components/AppShell";
+import ViewSkeleton from "../components/ViewSkeleton";
 import { EMPTY_SAMPLE, type SampleData } from "../lib/workflow";
 import type { UploadedImage } from "./CargarImagenesPage";
 import { useReveal } from "../hooks/useReveal";
@@ -28,7 +29,6 @@ const UsuariosPage = lazy(() => import("./UsuariosPage"));
 const AdminDatasetsAnalisisPage = lazy(() => import("./AdminDatasetsAnalisisPage"));
 const ReentrenarPage = lazy(() => import("./ReentrenarPage"));
 
-const cargandoVista = <div role="status" className="p-10 text-center text-sm text-[var(--ink-soft)]">Cargando vista…</div>;
 type View = "home" | "login" | "registro" | AppView;
 
 const VIEWS: Record<string, View | undefined> = {
@@ -256,7 +256,7 @@ export default function Home() {
   }, [images, logout, navigate]);
 
   if (loading) {
-    return <main className="grid min-h-[100dvh] place-items-center"><p role="status" className="font-mono-sci text-[11px] uppercase tracking-[0.2em] text-[var(--petrol)]">Validando sesión…</p></main>;
+    return <ViewSkeleton view={view} session standalone />;
   }
   if (view === "desconocida") return <Navigate to="/" replace />;
 
@@ -284,7 +284,7 @@ export default function Home() {
         ? previous : "/panel";
       void navigate({ to: destination as "/panel", replace: true });
     };
-    return <Suspense fallback={cargandoVista}>
+    return <Suspense fallback={<ViewSkeleton view={view} standalone />}>
       <LoginPage key={view} initialMode={view === "registro" ? "register" : "login"} onSuccess={onSuccess}
         onBack={() => void navigate({ to: "/" })}
         onModeChange={(mode) => void navigate({ to: mode === "login" ? "/login" : "/registro" })} />
@@ -311,7 +311,7 @@ export default function Home() {
 
   // No mostrar ni persistir la muestra del usuario anterior mientras se
   // hidrata el flujo del nuevo propietario (cambio de cuenta sin recargar).
-  if (user && workflowOwnerId !== user.id_usuario) return cargandoVista;
+  if (user && workflowOwnerId !== user.id_usuario) return <ViewSkeleton view={view} standalone />;
 
   const isAdmin = user!.rol === "ADMINISTRADOR";
   const adminView = view === "usuarios" || view === "datasets-analisis-admin" || view === "reentrenar";
@@ -324,14 +324,14 @@ export default function Home() {
       !existeLoteIniciado(sample.id_muestra || 0, images.map((image) => image.id), sample.id_dataset));
   return <AppShell view={view as AppView} user={user!} onNavigate={navigateTo} onLogout={signOut}>
     {workflowError && <p role="alert" className="mb-5 border-l-2 border-[var(--coral)] pl-3 text-sm text-[var(--coral)]">{workflowError}</p>}
-    {needImages && !imagesReady ? cargandoVista : missingSample || missingFiles ? (
+    {needImages && !imagesReady ? <ViewSkeleton view={view} /> : missingSample || missingFiles ? (
       <div className="border border-[var(--line-strong)] p-8">
         <h1 className="font-display text-2xl">No hay un lote disponible en esta sesión</h1>
         <p className="mt-3 text-sm text-[var(--ink-soft)]">Abre una muestra y selecciona sus archivos para continuar. Los análisis ya enviados siguen disponibles en Historial.</p>
         <button type="button" className="mt-5 text-sm text-[var(--petrol)] underline"
           onClick={() => navigateTo(missingSample ? "nueva" : "cargar")}>Volver al formulario</button>
       </div>
-    ) : <Suspense fallback={cargandoVista}>
+    ) : <Suspense fallback={<ViewSkeleton view={view} />}>
       {view === "panel" && <PanelPage onNavigate={navigateTo} onOpenAnalysis={openAnalysis} onOpenGroup={openGroup} />}
       {view === "nueva" && <NuevaMuestraPage sample={sample} onChange={changeSample} onNavigate={navigateTo} />}
       {view === "cargar" && <CargarImagenesPage sample={sample} images={images} onImagesChange={changeImages}

@@ -436,7 +436,7 @@ describe("Home — autenticación, rutas y continuidad del flujo", () => {
     recuperar.mockResolvedValue([savedImage()]);
     loteExiste.mockReturnValue(true);
     const view = setup("/progreso");
-    expect(screen.getByText("Cargando vista…")).toBeTruthy();
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
     await waitFor(() => expect(recuperar).toHaveBeenCalledWith(15));
     expect((await loaded("progreso-page")).textContent).toContain("LOTE-42, 1 imágenes, AZUL");
     expect(leerFlujo).toHaveBeenCalledWith(15);

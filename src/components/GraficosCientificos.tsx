@@ -2,6 +2,15 @@ import type { GrupoTamano, ImagenConteo } from "../lib/estadisticasLote";
 
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 2 });
 
+const etiquetasMotivos: Record<keyof GrupoTamano["motivosSinMedida"], string> = {
+  escala: "Sin escala positiva válida (µm/píxel)",
+  sinMascara: "Sin máscara de segmentación",
+  mascaraInvalida: "Contorno de máscara inválido",
+  cajaInvalida: "Caja de detección inválida",
+  areaInvalida: "Área de máscara no válida",
+  dimensionInvalida: "Dimensión calculada no válida",
+};
+
 /** Muestra una fila por imagen del lote, incluso las no evaluadas o con cero. */
 export function BarrasPorImagen({
   imagenes, onSeleccionar,
@@ -48,11 +57,13 @@ export function TamanosPorMorfologia({ grupos }: { grupos: GrupoTamano[] }) {
     {grupos.map((grupo) => <section key={grupo.clase} className="min-w-0 border border-[var(--line)] p-4 sm:p-5">
       <h4 className="font-display text-xl">{grupo.clase === "FIBRA" ? "Fibras" : "Fragmentos"}</h4>
       <p className="mt-2 text-xs leading-relaxed text-[var(--ink-soft)]">
-        {grupo.etiqueta} ({grupo.unidad}). {grupo.valores.length} con medida válida
+        {grupo.etiqueta} ({grupo.unidad}). {grupo.valores.length} de {grupo.valores.length + grupo.sinMedida} contabilizadas con medida válida
         {grupo.sinMedida ? ` · ${grupo.sinMedida} sin medición comparable` : ""}.
       </p>
       {!grupo.valores.length ? <p role="status" className="mt-5 border-l-2 border-[var(--line-strong)] pl-3 text-sm text-[var(--ink-soft)]">
-        No hay medidas suficientes con escala y geometría verificables.
+        {grupo.sinMedida
+          ? "Ninguna partícula contabilizada de esta forma dispone de una medición válida."
+          : "No hay partículas de esta forma contabilizadas en las casillas del lote."}
       </p> : <>
         <div className="mt-5 grid grid-cols-3 gap-2 border-y border-[var(--line)] py-3 text-center text-xs tabular-nums">
           {[["Mínimo", grupo.minimo], ["Mediana", grupo.mediana], ["Máximo", grupo.maximo]].map(([etiqueta, valor]) =>
@@ -74,6 +85,24 @@ export function TamanosPorMorfologia({ grupos }: { grupos: GrupoTamano[] }) {
               <p className="pt-2 text-[11px] text-[var(--ink-soft)]">Cinco intervalos de igual amplitud para esta morfología; el último incluye el máximo.</p>
             </div>}
       </>}
+      {grupo.sinMedida > 0 && <div className="mt-4 border-t border-[var(--line)] pt-3 text-xs leading-relaxed text-[var(--ink-soft)]">
+        <p className="font-semibold text-[var(--ink)]">Motivos de falta de medición</p>
+        <ul className="mt-2 space-y-1">
+          {(Object.keys(etiquetasMotivos) as (keyof typeof etiquetasMotivos)[]).filter((motivo) => grupo.motivosSinMedida[motivo] > 0)
+            .map((motivo) => <li key={motivo} className="flex justify-between gap-3">
+              <span>{etiquetasMotivos[motivo]}</span>
+              <strong className="tabular-nums">{grupo.motivosSinMedida[motivo]}</strong>
+            </li>)}
+        </ul>
+        {Object.values(grupo.motivosSinMedida).reduce((suma, cantidad) => suma + cantidad, 0) > grupo.sinMedida &&
+          <p className="mt-2">Una partícula puede tener más de un motivo.</p>}
+        {grupo.motivosSinMedida.sinMascara > 0 && <p className="mt-2">
+          Para obtener diámetros de máscara, se necesita un análisis con un modelo de segmentación que genere contornos válidos. El área de una caja de detección no sustituye al área segmentada.
+        </p>}
+        {grupo.motivosSinMedida.escala > 0 && <p className="mt-2">
+          Se requiere una escala registrada y correspondiente a la calibración de la imagen.
+        </p>}
+      </div>}
     </section>)}
   </div>;
 }

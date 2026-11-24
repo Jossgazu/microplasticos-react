@@ -14,6 +14,7 @@ type Props = {
   longitude: string;
   place: string;
   disabled?: boolean;
+  onSelectionStart?: () => void;
   onCoordinatesChange: (latitud: string, longitud: string) => void;
   onPlaceSuggested: (lugar: string) => void;
   onUseSuggestedPlace: (lugar: string) => void;
@@ -37,7 +38,7 @@ function posicionesIguales(
  */
 export default function GoogleMapPicker({
   latitude, longitude, place, disabled = false,
-  onCoordinatesChange, onPlaceSuggested, onUseSuggestedPlace,
+  onSelectionStart, onCoordinatesChange, onPlaceSuggested, onUseSuggestedPlace,
 }: Props) {
   const [estado, setEstado] = useState<"cargando" | "listo" | "error">("cargando");
   const [consulta, setConsulta] = useState("");
@@ -53,16 +54,18 @@ export default function GoogleMapPicker({
   const mountedRef = useRef(false);
   const versionRef = useRef(0);
   const currentCoordinatesRef = useRef(parsearCoordenadas(latitude, longitude));
+  const coordinateInputsRef = useRef({ latitude, longitude });
   const disabledRef = useRef(disabled);
+  const onSelectionStartRef = useRef(onSelectionStart);
   const onCoordinatesRef = useRef(onCoordinatesChange);
   const onSuggestionRef = useRef(onPlaceSuggested);
 
   useEffect(() => {
-    currentCoordinatesRef.current = parsearCoordenadas(latitude, longitude);
     disabledRef.current = disabled;
+    onSelectionStartRef.current = onSelectionStart;
     onCoordinatesRef.current = onCoordinatesChange;
     onSuggestionRef.current = onPlaceSuggested;
-  }, [latitude, longitude, disabled, onCoordinatesChange, onPlaceSuggested]);
+  }, [disabled, onSelectionStart, onCoordinatesChange, onPlaceSuggested]);
 
   const establecerMarcador = useCallback((posicion: google.maps.LatLngLiteral) => {
     const map = mapRef.current;
@@ -89,7 +92,7 @@ export default function GoogleMapPicker({
     }
     setSugerencia({ nombre: normalizado, posicion });
     setMensaje("Dirección aproximada encontrada. Verifica que corresponda al punto real de colecta.");
-    // El padre solo la aplica automáticamente si el campo está vacío o procede del mapa.
+    // El padre decide si la selección sigue vigente respecto de la edición del nombre.
     onSuggestionRef.current(normalizado);
   }, []);
 
@@ -100,13 +103,13 @@ export default function GoogleMapPicker({
     try {
       const geocoder = await obtenerGeocodificador();
       const { results } = await geocoder.geocode({ location: posicion });
-      if (!mountedRef.current || version !== versionRef.current ||
+      if (!mountedRef.current || disabledRef.current || version !== versionRef.current ||
         !posicionesIguales(currentCoordinatesRef.current, posicion)) return;
       const direccion = results[0]?.formatted_address;
       if (direccion) publicarSugerencia(direccion, posicion);
       else setMensaje("Se guardaron las coordenadas. No se encontró una dirección; puedes escribir el punto manualmente.");
     } catch {
-      if (mountedRef.current && version === versionRef.current &&
+      if (mountedRef.current && !disabledRef.current && version === versionRef.current &&
         posicionesIguales(currentCoordinatesRef.current, posicion)) {
         setMensaje("Se guardaron las coordenadas, pero la búsqueda de dirección no está disponible. Escribe el lugar manualmente.");
       }
@@ -115,9 +118,12 @@ export default function GoogleMapPicker({
 
   const seleccionarPosicion = useCallback((posicion: google.maps.LatLngLiteral) => {
     if (disabledRef.current) return;
+    onSelectionStartRef.current?.();
+    setBuscando(false);
     const coords = formatearCoordenadas(posicion);
     const redondeadas = { lat: Number(coords.latitud), lng: Number(coords.longitud) };
     currentCoordinatesRef.current = redondeadas;
+    coordinateInputsRef.current = { latitude: coords.latitud, longitude: coords.longitud };
     onCoordinatesRef.current(coords.latitud, coords.longitud);
     establecerMarcador(redondeadas);
     void resolverDireccion(redondeadas);
@@ -174,11 +180,31 @@ export default function GoogleMapPicker({
   // mantener sincronizado el marcador sin sobrescribir los campos del formulario.
   useEffect(() => {
     const coords = parsearCoordenadas(latitude, longitude);
+    const anterior = coordinateInputsRef.current;
+    if (latitude !== anterior.latitude || longitude !== anterior.longitude) {
+      // Un cambio externo invalida también búsquedas anteriores, aunque se vuelva
+      // posteriormente a las mismas coordenadas.
+      versionRef.current += 1;
+      currentCoordinatesRef.current = coords;
+      coordinateInputsRef.current = { latitude, longitude };
+      setBuscando(false);
+      setSugerencia(null);
+      setMensaje("");
+    }
     if (coords && mapRef.current) establecerMarcador(coords);
+    else if (!coords && markerRef.current) markerRef.current.map = null;
   }, [latitude, longitude, establecerMarcador]);
 
+  useEffect(() => {
+    if (!disabled) return;
+    versionRef.current += 1;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setBuscando(false);
+  }, [disabled]);
+
   const buscarLugar = async () => {
-    if (!consulta.trim() || disabled || estado !== "listo") return;
+    if (!consulta.trim() || disabled || buscando || estado !== "listo") return;
+    onSelectionStartRef.current?.();
     const version = ++versionRef.current;
     const coordenadasAnteriores = currentCoordinatesRef.current;
     setBuscando(true);
@@ -191,7 +217,7 @@ export default function GoogleMapPicker({
       const usuarioCambioCoordenadas = coordenadasAnteriores
         ? !actuales || !posicionesIguales(actuales, coordenadasAnteriores)
         : Boolean(actuales);
-      if (!mountedRef.current || version !== versionRef.current || usuarioCambioCoordenadas) return;
+      if (!mountedRef.current || disabledRef.current || version !== versionRef.current || usuarioCambioCoordenadas) return;
       const resultado = results[0];
       if (!resultado?.geometry?.location) {
         setMensaje("No se encontró ese lugar. Prueba una dirección más específica o marca el punto en el mapa.");
@@ -202,16 +228,20 @@ export default function GoogleMapPicker({
       const coords = formatearCoordenadas(posicion);
       const redondeadas = { lat: Number(coords.latitud), lng: Number(coords.longitud) };
       currentCoordinatesRef.current = redondeadas;
+      coordinateInputsRef.current = { latitude: coords.latitud, longitude: coords.longitud };
       onCoordinatesRef.current(coords.latitud, coords.longitud);
       establecerMarcador(redondeadas);
       if (resultado.formatted_address) publicarSugerencia(resultado.formatted_address, redondeadas);
-      else void resolverDireccion(redondeadas);
+      else {
+        setBuscando(false);
+        void resolverDireccion(redondeadas);
+      }
     } catch {
-      if (mountedRef.current && version === versionRef.current) {
+      if (mountedRef.current && !disabledRef.current && version === versionRef.current) {
         setMensaje("No se pudo buscar el lugar. Selecciona un punto en el mapa o escribe las coordenadas.");
       }
     } finally {
-      if (mountedRef.current) setBuscando(false);
+      if (mountedRef.current && version === versionRef.current) setBuscando(false);
     }
   };
 
@@ -246,7 +276,7 @@ export default function GoogleMapPicker({
 
       {!hayGoogleMapsConfigurado() ? (
         <p role="status" className="mt-4 border-l-2 border-[var(--ochre)] pl-3 text-sm text-[var(--ink-soft)]">
-          El mapa todavía no está configurado. Puedes seguir usando Punto de monitoreo y las coordenadas geográficas o UTM manualmente.
+          El mapa todavía no está configurado. Puedes seguir usando Punto de monitoreo y las coordenadas geográficas manualmente.
         </p>
       ) : (
         <>
@@ -286,7 +316,7 @@ export default function GoogleMapPicker({
 
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <p className="max-w-[57ch] text-xs text-[var(--ink-soft)]">
-              También puedes escribir las coordenadas geográficas manualmente arriba o aplicar valores UTM desde el formulario.
+              También puedes escribir la latitud y longitud en los campos del formulario y ubicar ese punto en el mapa.
             </p>
             <button type="button" onClick={ubicarCoordenadas} className={btnGhost}
               disabled={disabled || estado !== "listo"}>
