@@ -22,6 +22,7 @@ export default function ImagenProtegida({ src, cache, previewSrc, placeholderSrc
   const [imagen, setImagen] = useState<{ clave: string; url: string; ancho?: number; alto?: number; variante: "preview" | "placeholder" | "original" } | null>(null);
   const [error, setError] = useState<"fallo" | "pendiente" | null>(null);
   const [previewFallida, setPreviewFallida] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
   const onErrorRef = useRef(onError);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
@@ -43,21 +44,12 @@ export default function ImagenProtegida({ src, cache, previewSrc, placeholderSrc
     // En ReportePage, la caché guarda el Blob mientras el informe esté
     // montado. Fuera del informe se conserva el comportamiento anterior.
     const obtener = (ruta: string) => cache ? cache.obtener(ruta, abort.signal, prioridad) : descargarImagenProtegida(ruta, abort.signal);
-    const cargar = async () => {
-      if (previewSrc && previewFallida !== previewSrc) {
-        try {
-          const blob = await obtener(previewSrc);
-          // Sin dimensiones de fuente verificables no podemos proyectar cajas.
-          if (dimensionesFuente(blob)) return { blob, variante: "preview" as const };
-        } catch (reason) {
-          if (abort.signal.aborted) throw reason;
-        }
-      }
+    const obtenerConReintentos = async (ruta: string, reintentar: boolean) => {
       for (let intento = 0; ; intento++) {
         try {
-          return { blob: await obtener(src), variante: "original" as const };
+          return await obtener(ruta);
         } catch (reason) {
-          if (abort.signal.aborted || !reintentarPendiente || intento >= 3 ||
+          if (abort.signal.aborted || !reintentar || intento >= 3 ||
             (reason as { status?: number })?.status !== 202) throw reason;
           await new Promise<void>(resolve => {
             const timer = setTimeout(() => { abort.signal.removeEventListener("abort", parar); resolve(); }, 2000 * (intento + 1));
@@ -68,20 +60,39 @@ export default function ImagenProtegida({ src, cache, previewSrc, placeholderSrc
         }
       }
     };
+    const cargar = async () => {
+      if (previewSrc && previewFallida !== previewSrc) {
+        try {
+          const blob = await obtenerConReintentos(previewSrc, true);
+          // Sin dimensiones de fuente verificables no podemos proyectar cajas.
+          if (dimensionesFuente(blob)) return { blob, variante: "preview" as const };
+        } catch (reason) {
+          // Un 202 es preparación, no un fallo del original. No descargar
+          // varios MB al recorrer imágenes históricas que aún se generan.
+          if (abort.signal.aborted || (reason as { status?: number })?.status === 202) throw reason;
+        }
+      }
+      return { blob: await obtenerConReintentos(src, reintentarPendiente), variante: "original" as const };
+    };
     void cargar()
       .then(({ blob, variante }) => publicar(blob, variante))
       .catch((reason) => {
         if (abort.signal.aborted || (reason instanceof Error && reason.name === "AbortError")) return;
-        setError((reason as { status?: number })?.status === 202 ? "pendiente" : "fallo");
-        onErrorRef.current?.({ type: "error", message: String(reason) } as never);
+        const pendiente = (reason as { status?: number })?.status === 202;
+        setError(pendiente ? "pendiente" : "fallo");
+        if (!pendiente) onErrorRef.current?.({ type: "error", message: String(reason) } as never);
       });
     return () => {
       abort.abort();
       urlsTemporales.forEach(url => URL.revokeObjectURL(url));
     };
-  }, [src, cache, previewSrc, placeholderSrc, prioridad, reintentarPendiente, clave, previewFallida]);
+  }, [src, cache, previewSrc, placeholderSrc, prioridad, reintentarPendiente, clave, previewFallida, revision]);
 
   if (error === "pendiente") {
+    if (previewSrc) return <div className="px-3 py-4 text-center text-xs text-white">
+      <span role="status">Vista previa en preparación. Puedes ampliar para cargar la imagen completa.</span>
+      <button type="button" className="ml-2 underline" onClick={() => setRevision(n => n + 1)}>Reintentar vista previa</button>
+    </div>;
     return <span role="status" className="px-3 py-4 text-center text-xs text-[var(--ink-soft)]">Miniatura en preparación. Puedes recargarla.</span>;
   }
   if (error) {
