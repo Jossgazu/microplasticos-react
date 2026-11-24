@@ -57,7 +57,7 @@ const imagenes = [91, 92].map((id) => ({
 
 async function imagenPrivada(route: Route): Promise<boolean> {
   const match = new URL(route.request().url()).pathname.match(
-    /^\/api\/v1\/private-media\/analisis\/(91|92)\/(original|anotada)\/$/,
+    /^\/api\/v1\/private-media\/analisis\/(91|92)\/(original|anotada)\/(?:thumb\/|preview\/)?$/,
   );
   if (!match) return false;
   expect(route.request().headers().authorization).toBe("Bearer token-administrador");

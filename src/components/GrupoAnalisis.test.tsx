@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import GrupoAnalisis from "./GrupoAnalisis";
+import GrupoAnalisis, { ImagenesDataset } from "./GrupoAnalisis";
 import type { DatasetAnalisis, DatasetAnalisisDetalle, ImagenDatasetAnalisis } from "../lib/api";
 import { DATASET_QUERY_KEY } from "../lib/queryClient";
 
@@ -21,10 +21,10 @@ vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
   obtenerDatasetAnalisis: obtenerDataset,
 }));
-vi.mock("./ImagenProtegida", () => ({
+vi.mock("./MiniaturaDataset", () => ({
   default: ({ src, alt, onError }: { src: string; alt: string; onError?: () => void }) => (
     <div>
-      <span role="img" aria-label={alt} data-src={src} />
+      <span role="img" aria-label={alt} data-src={`${src}thumb/`} />
       <button type="button" onClick={onError}>Simular error {alt}</button>
     </div>
   ),
@@ -138,6 +138,72 @@ afterEach(() => {
 });
 
 describe("GrupoAnalisis — datasets, vistas y reportes", () => {
+  it("muestra nombre distinto, lugar, coordenadas cero y enlace externo bajo demanda", () => {
+    setup({ entry: dataset({ nombre: "Lote de noviembre", latitud: "0", longitud: "0" }) });
+    expect(screen.getByText("Dataset: Lote de noviembre")).toBeTruthy();
+    expect(screen.getByText("Laboratorio Moquegua")).toBeTruthy();
+    expect(screen.getByText("Lat. 0 · Lon. 0")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Ver en Google Maps" });
+    expect(link.getAttribute("href")).toBe("https://www.google.com/maps/search/?api=1&query=0%2C0");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(link.getAttribute("target")).toBe("_blank");
+    const summary = screen.getByText("Detalles del dataset");
+    expect(summary.closest("details")?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(screen.getByText("Fecha de registro")).toBeTruthy();
+    expect(screen.getByText("Muestra de prueba")).toBeTruthy();
+  });
+
+  it.each([[null, null], ["", "0"], ["91", "0"], ["0", "-181"], ["NaN", "0"]])(
+    "no inventa coordenadas para lat %s y lon %s", (latitud, longitud) => {
+      setup({ entry: dataset({ nombre: "QA-DATASET-42", latitud, longitud }) });
+      expect(screen.getByText("Coordenadas no disponibles")).toBeTruthy();
+      expect(screen.queryByRole("link", { name: "Ver en Google Maps" })).toBeNull();
+      expect(screen.queryByText("Dataset: QA-DATASET-42")).toBeNull();
+    },
+  );
+
+  it("pagina 100 imágenes, conserva acciones individuales y no monta originales completos", () => {
+    const base = dataset({ total_imagenes: 100, estados: { COMPLETADO: 100, ERROR: 0, EN_COLA: 0, EN_PROCESO: 0 } });
+    const images = Array.from({ length: 100 }, (_, i) => imagen(i + 1));
+    const onOpenAnalysis = vi.fn();
+    setup({ entry: base, expandedDetail: detalle(base, images), onOpenAnalysis });
+    expect(screen.queryAllByRole("img")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Ver 100 imágenes" }));
+    expect(screen.getAllByRole("img")).toHaveLength(12);
+    expect(screen.getByText("Imágenes 1–12 de 100")).toBeTruthy();
+    expect(screen.getAllByRole("img").every(el => el.getAttribute("data-src")?.endsWith("/thumb/"))).toBe(true);
+    expect(screen.queryByRole("img", { name: "Resultado del análisis #13" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Siguiente galería" }));
+    expect(screen.getByText("Imágenes 13–24 de 100")).toBeTruthy();
+    expect(screen.getAllByRole("img")).toHaveLength(12);
+    expect(screen.queryByRole("img", { name: "Resultado del análisis #1" })).toBeNull();
+    fireEvent.change(screen.getByRole("combobox", { name: "Página de galería" }), { target: { value: "8" } });
+    expect(screen.getByText("Imágenes 97–100 de 100")).toBeTruthy();
+    expect(screen.getAllByRole("img")).toHaveLength(4);
+    fireEvent.click(screen.getAllByRole("button", { name: "Ver reporte de imagen" })[0]);
+    expect(onOpenAnalysis).toHaveBeenCalledWith(97);
+    fireEvent.click(screen.getByRole("button", { name: "Ocultar imágenes" }));
+    expect(screen.queryAllByRole("img")).toHaveLength(0);
+  });
+
+  it("expone galería independiente para historial, activada al montar y sin acciones del lote", () => {
+    const base = dataset();
+    detalleQuery.mockReturnValue(respuestaQuery(detalle(base, [imagen(11)])));
+    render(<ImagenesDataset dataset={base} admin />);
+    expect(detalleQuery).toHaveBeenCalledWith(15, 420, true, true, "3:0:0:0");
+    expect(screen.getByRole("img", { name: "Resultado del análisis #11" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ver reporte" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ver 3 imágenes" })).toBeNull();
+  });
+
+  it("distingue progreso finalizado de imágenes completadas", () => {
+    setup({ entry: dataset({ total_imagenes: 10, estados: { COMPLETADO: 3, ERROR: 2, EN_COLA: 1, EN_PROCESO: 4 } }) });
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("50");
+    expect(screen.getByText("3/10 completadas")).toBeTruthy();
+    expect(screen.getByText("2 con error")).toBeTruthy();
+    expect(screen.getByText("5 pendientes")).toBeTruthy();
+  });
   it("dataset sin imágenes: no consulta, permite expandir y mantiene reporte deshabilitado", () => {
     const empty = dataset({
       total_imagenes: 0,
@@ -152,7 +218,7 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     const { onOpenGroup } = setup({ entry: empty });
     expect(screen.getByText("QA-DATASET-42")).toBeTruthy();
     expect(screen.getByText("Sin imágenes")).toBeTruthy();
-    expect(screen.getByText("0 partículas")).toBeTruthy();
+    expect(screen.getByText("detecciones", { exact: true }).parentElement?.textContent).toBe("0 detecciones");
     const report = screen.getByRole("button", { name: "Ver reporte" });
     expect(report.hasAttribute("disabled")).toBe(true);
     fireEvent.click(report);
@@ -209,15 +275,15 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ver 3 imágenes" }));
     expect(screen.getAllByRole("img")).toHaveLength(3);
 
-    expect(origenMostrado(11)).toBe(uno.ruta_imagen_segmentada);
+    expect(origenMostrado(11)).toBe(`${uno.ruta_imagen_segmentada}thumb/`);
     expect(toolbar(11).getByRole("button", { name: "Con detecciones" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(toolbar(11).getByRole("button", { name: "Original" }));
-    expect(origenMostrado(11)).toBe(uno.ruta_imagen_original);
+    expect(origenMostrado(11)).toBe(`${uno.ruta_imagen_original}thumb/`);
     fireEvent.click(toolbar(11).getByRole("button", { name: "Con detecciones" }));
-    expect(origenMostrado(11)).toBe(uno.ruta_imagen_segmentada);
+    expect(origenMostrado(11)).toBe(`${uno.ruta_imagen_segmentada}thumb/`);
     expect(screen.getByText("4 detecciones").tagName).toBe("STRONG");
 
-    expect(origenMostrado(12)).toBe(cero.ruta_imagen_original);
+    expect(origenMostrado(12)).toBe(`${cero.ruta_imagen_original}thumb/`);
     expect(toolbar(12).getByRole("button", { name: "Con detecciones" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByText("Sin detecciones; vista original")).toBeTruthy();
     expect(screen.getAllByText("0 detecciones", { exact: true }).every((node) => node.tagName === "STRONG")).toBe(true);
@@ -239,9 +305,9 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     detalleQuery.mockReturnValue(respuestaQuery(detalle(dataset(), [same, absent])));
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Ver 3 imágenes" }));
-    expect(origenMostrado(21)).toBe(same.ruta_imagen_original);
+    expect(origenMostrado(21)).toBe(`${same.ruta_imagen_original}thumb/`);
     expect(toolbar(21).getByRole("button", { name: "Con detecciones" }).hasAttribute("disabled")).toBe(true);
-    expect(origenMostrado(22)).toBe(absent.ruta_imagen_original);
+    expect(origenMostrado(22)).toBe(`${absent.ruta_imagen_original}thumb/`);
     expect(toolbar(22).getByRole("button", { name: "Con detecciones" }).hasAttribute("disabled")).toBe(true);
     const alerts = screen.getAllByRole("alert").map((node) => node.textContent);
     expect(alerts).toContain("La API devolvió la misma ruta para ambas imágenes; no hay una anotación independiente.");
@@ -255,7 +321,7 @@ describe("GrupoAnalisis — datasets, vistas y reportes", () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Ver 3 imágenes" }));
     fireEvent.click(screen.getByRole("button", { name: "Simular error Resultado del análisis #31" }));
-    expect(origenMostrado(31)).toBe(completed.ruta_imagen_original);
+    expect(origenMostrado(31)).toBe(`${completed.ruta_imagen_original}thumb/`);
     expect(toolbar(31).getByRole("button", { name: "Con detecciones" }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("alert").textContent).toContain("No se pudo cargar la imagen con detecciones");
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth/context";
 import {
@@ -6,11 +6,13 @@ import {
   type ImagenDatasetAnalisis,
   obtenerDatasetAnalisis,
 } from "../lib/api";
-import { formatDate, nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
+import { nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
 import { useDetalleDataset } from "../hooks/useDatasetQueries";
 import { DATASET_QUERY_KEY } from "../lib/queryClient";
 import { StatusBadge } from "./app-ui";
-import ImagenProtegida from "./ImagenProtegida";
+import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
+import { DatasetDetalle, DatasetUbicacion } from "./DatasetDetalle";
+import MiniaturaDataset from "./MiniaturaDataset";
 
 const ESTADO_DATASET: Record<string, string> = {
   SIN_IMAGENES: "Sin imágenes", EN_COLA: "En cola", EN_PROCESO: "En proceso",
@@ -28,7 +30,7 @@ const accionImagenes =
 const accionReporte =
   `${accionDatasetBase} cursor-pointer border-[var(--petrol)] bg-[var(--petrol)] text-[var(--paper)] hover:border-[var(--petrol-deep)] hover:bg-[var(--petrol-deep)]`;
 
-function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
+function VistaImagen({ imagen, cache }: { imagen: ImagenDatasetAnalisis; cache: CacheImagenesPrivadas }) {
   const [falloAnotada, setFalloAnotada] = useState(false);
   const [falloOriginal, setFalloOriginal] = useState(false);
   const [modo, setModo] = useState<"anotada" | "original">(imagen.total_particulas > 0 ? "anotada" : "original");
@@ -46,7 +48,7 @@ function VistaImagen({ imagen }: { imagen: ImagenDatasetAnalisis }) {
     <div className="min-w-0 border border-[var(--line)] bg-[var(--paper)]">
       <div className="flex h-36 items-center justify-center overflow-hidden bg-[var(--paper-soft)]">
         {url && !(falloOriginal && !anotada) ? (
-          <ImagenProtegida src={url} alt={`Resultado del análisis #${imagen.id_analisis}`} loading="lazy" className="h-full w-full object-contain"
+          <MiniaturaDataset key={url} src={url} alt={`Resultado del análisis #${imagen.id_analisis}`} cache={cache}
             onError={() => {
               if (anotada) setFalloAnotada(true);
               else setFalloOriginal(true);
@@ -92,6 +94,62 @@ type Props = {
   onOpenGroup?: (datasetId: number) => void;
 };
 
+const TAMANO_GALERIA = 12;
+const controlPagina = "min-h-10 border border-[var(--line)] px-3 py-2 text-xs text-[var(--petrol)] disabled:opacity-40";
+
+function GaleriaDataset({ imagenes, loading, error, onOpenAnalysis }: {
+  imagenes: ImagenDatasetAnalisis[];
+  loading: boolean;
+  error?: string;
+  onOpenAnalysis?: Props["onOpenAnalysis"];
+}) {
+  const [pagina, setPagina] = useState(0);
+  const [cache] = useState(() => new CacheImagenesPrivadas(16 * 1024 * 1024, 24, 4));
+  useEffect(() => () => cache.limpiar(), [cache]);
+  const totalPaginas = Math.max(1, Math.ceil(imagenes.length / TAMANO_GALERIA));
+  const actual = Math.min(pagina, totalPaginas - 1);
+  const inicio = actual * TAMANO_GALERIA;
+  const completadas = imagenes.filter(item => item.estado === "COMPLETADO").length;
+  return <div className="border-t border-[var(--line)] p-4 sm:p-5" aria-label="Galería del dataset">
+    {loading && <p role="status" className="text-xs text-[var(--ink-soft)]">Consultando imágenes de este dataset…</p>}
+    {error && <p role="alert" className="text-xs text-[var(--coral)]">{error}</p>}
+    {!loading && !error && imagenes.length === 0 && <p className="text-sm text-[var(--ink-soft)]">Aún no hay imágenes para esta muestra.</p>}
+    {!loading && imagenes.length > 0 && <>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-soft)]">
+        <p>{imagenes.length} imágenes del dataset · {completadas} listas para el reporte</p>
+        {totalPaginas > 1 && <p>Imágenes {inicio + 1}–{Math.min(inicio + TAMANO_GALERIA, imagenes.length)} de {imagenes.length}</p>}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {imagenes.slice(inicio, inicio + TAMANO_GALERIA).map(imagen => <div key={imagen.id_analisis}>
+          <VistaImagen key={`${imagen.id_analisis}:${imagen.ruta_imagen_original}:${imagen.ruta_imagen_segmentada}`} imagen={imagen} cache={cache} />
+          {onOpenAnalysis && imagen.estado === "COMPLETADO" && <button type="button" onClick={() => onOpenAnalysis(imagen.id_analisis)} className="mt-2 text-xs text-[var(--petrol)] underline underline-offset-4">Ver reporte de imagen</button>}
+        </div>)}
+      </div>
+      {totalPaginas > 1 && <nav aria-label="Paginación de imágenes" className="mt-4 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" className={controlPagina} disabled={actual === 0} onClick={() => setPagina(actual - 1)}>Anterior galería</button>
+        <label className="flex items-center gap-2 text-xs">Página de galería
+          <select aria-label="Página de galería" className="border border-[var(--line)] bg-[var(--paper)] p-2" value={actual} onChange={event => setPagina(Number(event.target.value))}>
+            {Array.from({ length: totalPaginas }, (_, i) => <option key={i} value={i}>{i + 1} de {totalPaginas}</option>)}
+          </select>
+        </label>
+        <button type="button" className={controlPagina} disabled={actual >= totalPaginas - 1} onClick={() => setPagina(actual + 1)}>Siguiente galería</button>
+      </nav>}
+    </>}
+  </div>;
+}
+
+function revisionDataset(dataset: DatasetAnalisis) {
+  return [dataset.estados.COMPLETADO, dataset.estados.ERROR, dataset.estados.EN_COLA, dataset.estados.EN_PROCESO].join(":");
+}
+
+export function ImagenesDataset({ dataset, admin = false, onOpenAnalysis }: Omit<Props, "onOpenGroup">) {
+  const { user } = useAuth();
+  const usuario = user?.id_usuario ?? 0;
+  const detail = useDetalleDataset(usuario, dataset.id_dataset, admin, true, revisionDataset(dataset));
+  return <GaleriaDataset key={`${usuario}:${admin}:${dataset.id_dataset}`} imagenes={detail.data?.analisis || []}
+    loading={detail.isPending} error={detail.error?.message} onOpenAnalysis={onOpenAnalysis} />;
+}
+
 export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, onOpenGroup }: Props) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -99,17 +157,15 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
   const [expanded, setExpanded] = useState(false);
   const [abriendoReporte, setAbriendoReporte] = useState(false);
   const [errorReporte, setErrorReporte] = useState("");
-  const revision = [
-    dataset.estados.COMPLETADO, dataset.estados.ERROR,
-    dataset.estados.EN_COLA, dataset.estados.EN_PROCESO,
-  ].join(":");
+  const revision = revisionDataset(dataset);
   const detailQuery = useDetalleDataset(usuario, dataset.id_dataset, admin, expanded, revision);
   const detail = detailQuery.data;
   const loading = detailQuery.isPending && expanded;
   const error = detailQuery.error?.message;
 
   const imagenes = detail?.analisis || [];
-  const completadas = imagenes.filter((item) => item.estado === "COMPLETADO").map((item) => item.id_analisis);
+  const terminadas = dataset.estados.COMPLETADO + dataset.estados.ERROR;
+  const progreso = dataset.total_imagenes ? Math.min(100, Math.round(100 * terminadas / dataset.total_imagenes)) : 0;
 
   const abrirReporte = async () => {
     if (!onOpenGroup || abriendoReporte) return;
@@ -136,21 +192,41 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
 
   return (
     <article className="border border-[var(--line-strong)] bg-[var(--paper)]">
-      <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <p className="font-mono-sci text-[10px] uppercase tracking-[0.15em] text-[var(--ink-soft)]">
-            Dataset de análisis #{dataset.id_dataset} · Muestra #{dataset.id_muestra} · {formatDate(dataset.fecha_registro, true)}
+      <div className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(240px,0.7fr)]">
+        <div className="min-w-0 space-y-3">
+          <p className="font-mono-sci text-[10px] uppercase tracking-[0.12em] text-[var(--ink-soft)]">
+            Dataset de análisis #{dataset.id_dataset} · Muestra #{dataset.id_muestra}
           </p>
-          <h3 className="mt-2 break-words font-display text-xl text-[var(--ink)]">{dataset.codigo}</h3>
-          <p className="mt-1 text-sm text-[var(--ink-soft)]">{dataset.punto_monitoreo} · Colecta: {formatDate(dataset.fecha_colecta)}</p>
-          {admin && dataset.usuario && <p className="mt-1 text-xs text-[var(--petrol)]">
+          <div>
+            <h3 className="break-words font-display text-xl text-[var(--ink)]">{dataset.codigo}</h3>
+            {dataset.nombre?.trim() && dataset.nombre.trim() !== dataset.codigo.trim() && <p className="mt-1 break-words text-sm text-[var(--ink-soft)]">Dataset: {dataset.nombre.trim()}</p>}
+          </div>
+          <DatasetUbicacion dataset={dataset} />
+          {admin && dataset.usuario && <p className="break-words text-xs text-[var(--petrol)]">
             {dataset.usuario.nombre_completo} · @{dataset.usuario.username} · {dataset.usuario.email}
           </p>}
+          <DatasetDetalle dataset={dataset} />
         </div>
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-3 sm:w-auto sm:justify-end">
-          <StatusBadge status={ESTADO_DATASET[dataset.estado] || dataset.estado} />
-          {dataset.total_imagenes > 0 && <span className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{dataset.estados.COMPLETADO}/{dataset.total_imagenes} completadas</span>}
-          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
+        <div className="flex min-w-0 flex-col gap-3 lg:border-l lg:border-[var(--line)] lg:pl-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <StatusBadge status={ESTADO_DATASET[dataset.estado] || dataset.estado} />
+            {dataset.total_imagenes > 0 && <span className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{dataset.estados.COMPLETADO}/{dataset.total_imagenes} completadas</span>}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="bg-[var(--paper-soft)] p-2"><p className="text-xs text-[var(--ink-soft)]"><strong className="font-display text-xl text-[var(--ink)]">{dataset.total_imagenes}</strong> imágenes</p></div>
+            <div className="bg-[var(--paper-soft)] p-2"><p className="text-xs text-[var(--ink-soft)]"><strong className="font-display text-xl text-[var(--ink)]">{dataset.total_particulas}</strong> detecciones</p></div>
+          </div>
+          {dataset.total_imagenes > 0 && <div>
+            <div className="flex justify-between text-xs text-[var(--ink-soft)]"><span>Procesamiento finalizado</span><span>{progreso}%</span></div>
+            <div role="progressbar" aria-label="Procesamiento finalizado" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progreso} className="mt-1 h-1.5 bg-[var(--line)]">
+              <div className="h-full bg-[var(--petrol)]" style={{ width: `${progreso}%` }} />
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-[var(--ink-soft)]">
+              {dataset.estados.EN_COLA + dataset.estados.EN_PROCESO > 0 && <span>{dataset.estados.EN_COLA + dataset.estados.EN_PROCESO} pendientes</span>}
+              {dataset.estados.ERROR > 0 && <span className="text-[var(--coral)]">{dataset.estados.ERROR} con error</span>}
+            </div>
+          </div>}
+          <div className="mt-auto flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap">
             <button type="button" onClick={() => setExpanded((open) => !open)} aria-expanded={expanded} className={accionImagenes}>
               {expanded ? "Ocultar imágenes" : `Ver ${dataset.total_imagenes} imágenes`}
             </button>
@@ -161,27 +237,8 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
         </div>
       </div>
       {errorReporte && <p role="alert" className="px-5 pb-3 text-xs text-[var(--coral)]">{errorReporte}</p>}
-      <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-[var(--line)] px-5 py-3 font-mono-sci text-[11px] text-[var(--ink-soft)]">
-        <span>{dataset.total_imagenes} imágenes</span>
-        <span>{dataset.total_particulas} partículas</span>
-        {dataset.estados.EN_COLA + dataset.estados.EN_PROCESO > 0 && <span>{dataset.estados.EN_COLA + dataset.estados.EN_PROCESO} pendientes</span>}
-        {dataset.estados.ERROR > 0 && <span className="text-[var(--coral)]">{dataset.estados.ERROR} con error</span>}
-      </div>
-      {expanded && <div className="border-t border-[var(--line)] p-5">
-        {loading && <p role="status" className="text-xs text-[var(--ink-soft)]">Consultando imágenes de este dataset…</p>}
-        {error && <p role="alert" className="text-xs text-[var(--coral)]">{error}</p>}
-        {!loading && !error && imagenes.length === 0 && <p className="text-sm text-[var(--ink-soft)]">Aún no hay imágenes para esta muestra.</p>}
-        {!loading && imagenes.length > 0 && <>
-          <div className="mb-4 flex flex-wrap justify-between gap-3">
-            <p className="font-mono-sci text-[11px] text-[var(--ink-soft)]">{imagenes.length} imágenes del dataset</p>
-            {completadas.length > 0 && <p className="text-xs text-[var(--ink-soft)]">{completadas.length} listas para el reporte</p>}
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{imagenes.map((imagen) => <div key={imagen.id_analisis}>
-            <VistaImagen key={`${imagen.id_analisis}:${imagen.ruta_imagen_original}:${imagen.ruta_imagen_segmentada}`} imagen={imagen} />
-            {onOpenAnalysis && imagen.estado === "COMPLETADO" && <button type="button" onClick={() => onOpenAnalysis(imagen.id_analisis)} className="mt-2 text-xs text-[var(--petrol)] underline underline-offset-4">Ver reporte de imagen</button>}
-          </div>)}</div>
-        </>}
-      </div>}
+      {expanded && <GaleriaDataset key={`${usuario}:${admin}:${dataset.id_dataset}`} imagenes={imagenes}
+        loading={loading} error={error} onOpenAnalysis={onOpenAnalysis} />}
     </article>
   );
 }

@@ -202,6 +202,11 @@ describe("API: validaciones de rutas y resultados", () => {
     const own = await listarDatasetsAnalisis({ estado: "todos", codigo: "" });
     expect(own.count).toBe(1);
     expect(requests()[1].url).toBe("/api/v1/datasets-analisis/");
+    fetchMock().mockResolvedValueOnce(json([]));
+    await listarDatasetsAnalisis({ buscar: "todos", punto_monitoreo: "Cayma", estado: "todos", page: 1 });
+    expect(requests()[2].url).toContain("buscar=todos");
+    expect(requests()[2].url).toContain("punto_monitoreo=Cayma");
+    expect(requests()[2].url).not.toContain("estado=");
   });
 
   it("rechaza respuesta vacía al listar datasets y no crea un resultado inventado", async () => {

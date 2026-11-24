@@ -166,6 +166,7 @@ export type FiltrosDatasetsAnalisis = {
   fecha_desde?: string;
   fecha_hasta?: string;
   codigo?: string;
+  buscar?: string;
   punto_monitoreo?: string;
   usuario?: number;
 };
@@ -509,7 +510,7 @@ export function listarMuestras(): Promise<Muestra[]> {
 function queryDatasets(filters: FiltrosDatasetsAnalisis): string {
   const params = new URLSearchParams();
   Object.entries(filters).forEach(([key, value]) => {
-    if (value !== undefined && value !== "" && value !== "todos") params.set(key, String(value));
+    if (value !== undefined && value !== "" && !(key === "estado" && value === "todos")) params.set(key, String(value));
   });
   return params.toString();
 }
