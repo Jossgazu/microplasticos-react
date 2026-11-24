@@ -5,13 +5,13 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, obtenerDataset, exportar, exportarPdf, exportarSeleccion, descargarImagen, revisarColor } = vi.hoisted(() => ({
+const { obtener, obtenerDataset, obtenerAgrupado, exportar, exportarPdf, exportarSeleccion, descargarImagen, revisarColor } = vi.hoisted(() => ({
   obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
-  exportarSeleccion: vi.fn(), descargarImagen: vi.fn(), revisarColor: vi.fn(),
+  obtenerAgrupado: vi.fn(), exportarSeleccion: vi.fn(), descargarImagen: vi.fn(), revisarColor: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
-  obtenerAnalisis: obtener, obtenerDatasetAnalisis: obtenerDataset,
+  obtenerAnalisis: obtener, obtenerDatasetAnalisis: obtenerDataset, obtenerReporteLote: obtenerAgrupado,
   descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf, descargarSeleccionDataset: exportarSeleccion,
   descargarImagenProtegida: descargarImagen,
   revisarColorParticula: revisarColor,
@@ -21,11 +21,12 @@ vi.mock("../components/ReportCharts", () => ({
     <div data-testid="pastel-colores">Pastel: {total} partículas · {data.map((item) => `${item.clase}=${item.cantidad}`).join(", ")}</div>,
 }));
 vi.mock("../components/ImagenProtegida", () => ({
-  default: ({ src, alt, onLoad, onError }: {
+  default: ({ src, alt, previewSrc, onLoad, onError }: {
     src: string; alt: string;
+    previewSrc?: string;
     onLoad?: (event: { currentTarget: { naturalWidth: number; naturalHeight: number } }) => void;
     onError?: () => void;
-  }) => <div data-testid="imagen-mock">
+  }) => alt.startsWith("Miniatura") ? <span data-testid="miniatura-mock">{alt} ({src})</span> : <div data-testid="imagen-mock" data-preview={previewSrc}>
     <span>{alt} ({src})</span>
     <button onClick={() => onLoad?.({ currentTarget: { naturalWidth: 900, naturalHeight: 600 } })}>Cargó imagen QA</button>
     <button onClick={onError}>Error de imagen QA</button>
@@ -81,8 +82,11 @@ function modoSeleccion() {
     .getByRole("button", { name: /^Seleccionar\b/ });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   obtener.mockReset(); obtenerDataset.mockReset(); exportar.mockReset(); exportarPdf.mockReset();
+  obtenerAgrupado.mockReset();
+  const { ApiError } = await import("../lib/api");
+  obtenerAgrupado.mockRejectedValue(new ApiError("No disponible", 404));
   exportarSeleccion.mockReset(); descargarImagen.mockReset(); revisarColor.mockReset();
   obtener.mockImplementation(async (id: number) => analysis(id));
   obtenerDataset.mockImplementation(async (id: number) => ({
@@ -995,20 +999,29 @@ describe("reporte de análisis y exportación CP-08", () => {
     expect(exportarSeleccion).not.toHaveBeenCalled();
   });
 
-  it("inicia un lote de 100 imágenes seleccionado y permite excluir imágenes sin esperar la carga visual", async () => {
+  it("carga un lote agrupado de 100 imágenes, pagina la galería y exporta la selección sin carga visual", async () => {
     const ids = Array.from({ length: 100 }, (_, i) => 1000 + i);
-    obtenerDataset.mockResolvedValue({
-      id_dataset: 87, id_muestra: 18,
-      analisis: ids.map(id_analisis => ({ id_analisis, estado: "COMPLETADO" })),
+    obtenerAgrupado.mockResolvedValue({
+      dataset: { id_dataset: 87, id_muestra: 18, analisis: ids.map(id_analisis => ({ id_analisis, estado: "COMPLETADO" })) },
+      details: ids.map(id => analysis(id, [{ ...baseParticle, id_particula: id }])),
     });
-    obtener.mockImplementation(async (id: number) => analysis(id, [{ ...baseParticle, id_particula: id }]));
     render(<ReportePage datasetId={87} />);
     await screen.findByText("100 de 100 detecciones seleccionadas para exportación");
+    expect(obtenerAgrupado).toHaveBeenCalledExactlyOnceWith(87, false);
+    expect(obtenerDataset).not.toHaveBeenCalled();
+    expect(obtener).not.toHaveBeenCalled();
+    expect(screen.getAllByTestId("miniatura-mock")).toHaveLength(12);
+    expect(screen.getByTestId("imagen-mock").getAttribute("data-preview")).toContain("/anotada/preview/");
     // No disparar onLoad: los controles de selección no dependen de la imagen.
-    fireEvent.click(screen.getByRole("button", { name: "Excluir todas de esta imagen" }));
+    fireEvent.click(screen.getByLabelText("Incluir toda la imagen 1 desde galería"));
+    fireEvent.click(screen.getByLabelText("Marcar imagen 1 revisada"));
+    fireEvent.change(screen.getByLabelText("Página de galería"), { target: { value: "8" } });
+    expect(screen.getAllByTestId("miniatura-mock")).toHaveLength(4);
+    fireEvent.click(screen.getByLabelText("Incluir toda la imagen 100 desde galería"));
     fireEvent.click(screen.getByRole("button", { name: "Imagen 100 · 1 detección" }));
-    expect(casillaExportacion(1099, 100).checked).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Excluir todas de esta imagen" }));
+    expect(casillaExportacion(1099, 100).checked).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Ampliar" }));
+    expect(screen.getByTestId("imagen-mock").hasAttribute("data-preview")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Imagen 1 · 1 detección" }));
     expect(casillaExportacion(1000, 1).checked).toBe(false);
     expect(screen.getByText("98 de 100 detecciones seleccionadas para exportación")).toBeTruthy();
@@ -1017,7 +1030,7 @@ describe("reporte de análisis y exportación CP-08", () => {
       datasetId: 87, particulaIds: ids.slice(1, -1), formato: "csv",
       archivo: { codigoMuestra: "QA-18", datasetId: 87, fechaColecta: "2026-11-10" },
     }));
-  });
+  }, 20000);
 
   it("mantiene la selección individual entre imágenes y filtros y exporta solo los IDs elegidos", async () => {
     prepararLoteSelector();

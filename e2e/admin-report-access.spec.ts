@@ -89,6 +89,11 @@ test("administrador abre informe consolidado e individual de datasets de otros u
       count = 1;
     } else if (url.pathname.endsWith("/admin/datasets-analisis/9/")) {
       results = { ...dataset, analisis: imagenes };
+    } else if (url.pathname.endsWith("/admin/datasets-analisis/9/reporte/")) {
+      // Compatibilidad con el backend anterior: el lote y sus análisis se cargan
+      // por separado únicamente cuando el endpoint agrupado no está disponible.
+      await route.fulfill({ status: 404, json: { detail: "Not found." } });
+      return;
     } else {
       const match = url.pathname.match(/\/analisis\/(91|92)\/$/);
       if (!match) throw new Error(`Endpoint imprevisto: ${url.pathname}`);
@@ -144,11 +149,12 @@ test("administrador abre informe consolidado e individual de datasets de otros u
   await expect(page.getByRole("columnheader", { name: "Longitud de caja (µm*)" })).toBeVisible();
   await expect(page.getByRole("img", { name: "Imagen del análisis 91" })).toHaveAttribute("src", /^blob:/);
   await expect(page.getByText("RGB(230, 20, 10)").first()).toBeVisible();
-  await page.getByRole("button", { name: "#910" }).click();
+  await page.getByRole("button", { name: "#910", exact: true }).click();
   await expect(page.getByLabel("Contorno de segmentación seleccionado")).toBeVisible();
   await expect(page.getByText(/Ver coordenadas de segmentación \(4 vértices/)).toBeVisible();
   expect(endpoints).toContain("/api/v1/analisis/91/");
   expect(endpoints).toContain("/api/v1/analisis/92/");
+  expect(endpoints).toContain("/api/v1/admin/datasets-analisis/9/reporte/");
 
   // Reporte individual: accesible también dentro del dataset administrativo.
   await page.goto("/admin/datasets-analisis");

@@ -1,19 +1,28 @@
-import { useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PastelColores } from "../components/ReportCharts";
 import { BarrasPorImagen, MapaCalorCasillas, TamanosPorMorfologia } from "../components/GraficosCientificos";
 import { CoberturaMediciones, DistribucionAcumulada } from "../components/GraficosCobertura";
 import ImagenProtegida from "../components/ImagenProtegida";
+import GaleriaRevisionLote from "../components/GaleriaRevisionLote";
 import ViewSkeleton from "../components/ViewSkeleton";
 import {
   ApiError, descargarReportePdf, descargarResultadosCsv, descargarSeleccionDataset, listarDatasetsAnalisis,
-  obtenerDatasetAnalisis, obtenerAnalisis, revisarColorParticula, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
+  obtenerDatasetAnalisis, obtenerAnalisis, obtenerReporteLote, revisarColorParticula, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
 import { CacheImagenesPrivadas } from "../lib/cacheImagenesPrivadas";
+import { varianteImagen } from "../lib/variantesImagen";
 import { diametroEquivalenteUm, dimensionesCajaUm, filasDeParticulas, longitudCajaUm, numeroValido, UMBRAL_REVISION } from "../lib/reporte";
 import { estadisticasDelLote } from "../lib/estadisticasLote";
 
 const PAGE_SIZE = 20;
+// Los gráficos globales no cambian cuando se excluye una imagen de exportación.
+const BarrasMemo = memo(BarrasPorImagen);
+const MapaMemo = memo(MapaCalorCasillas);
+const TamanosMemo = memo(TamanosPorMorfologia);
+const CoberturaMemo = memo(CoberturaMediciones);
+const DistribucionMemo = memo(DistribucionAcumulada);
+const PastelMemo = memo(PastelColores);
 const EMPTY_ANALYSIS_IDS: number[] = [];
 const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 const porcentaje = new Intl.NumberFormat("es-PE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -219,15 +228,33 @@ function coordenadaGeografica(valor: string | null | undefined, eje: "latitud" |
   return `${Math.abs(grados).toFixed(6)}° ${rumbo}`;
 }
 
-type DatosReporte = { details: Analisis[]; datasetId: number | null; dataset: DatasetAnalisisDetalle | null };
+type DatosReporte = { details: Analisis[]; datasetId: number | null; dataset: DatasetAnalisisDetalle | null; derivados?: boolean };
+
+function modoInicialImagen(a: Analisis | undefined, seleccionar = false): ModoImagen {
+  return seleccionar || a && (a.casillas?.length || a.estado_casillas === "SIN_DETECCIONES") ? "original" : "anotada";
+}
+
+function rutaInicialImagen(a: Analisis, modo: ModoImagen) {
+  return modo === "anotada" && a.particulas.length && a.ruta_imagen_segmentada
+    ? a.ruta_imagen_segmentada : a.ruta_imagen_original || a.ruta_imagen_segmentada;
+}
 
 async function cargarDatosReporte(datasetId: number | null, analysisIds: number[], admin: boolean): Promise<DatosReporte> {
   if (datasetId !== null) {
-    const dataset = await obtenerDatasetAnalisis(datasetId, admin);
+    // Un solo GET en el backend actualizado. Compatibilidad con despliegues anteriores.
+    let agrupado: Awaited<ReturnType<typeof obtenerReporteLote>> | undefined;
+    try { agrupado = await obtenerReporteLote(datasetId, admin); }
+    catch (reason) {
+      if (!(reason instanceof ApiError) || ![404, 405].includes(reason.status)) throw reason;
+    }
+    const dataset = agrupado?.dataset ?? await obtenerDatasetAnalisis(datasetId, admin);
     if (dataset.id_dataset !== datasetId) throw new ApiError("El servidor devolvió un dataset incorrecto.", 502);
     const ids = dataset.analisis.filter((row) => row.estado === "COMPLETADO").map((row) => row.id_analisis);
     if (!ids.length) throw new ApiError("Este dataset no tiene análisis completados.");
-    const details = await Promise.all(ids.map((id) => obtenerAnalisis(id)));
+    const details = agrupado?.details ?? await Promise.all(ids.map((id) => obtenerAnalisis(id)));
+    if (details.length !== ids.length || details.some((item, i) => item.id_analisis !== ids[i] || item.estado !== "COMPLETADO")) {
+      throw new ApiError("El reporte no contiene todos los análisis completados del lote.", 502);
+    }
     if (details.some((item) => {
       const id = item.id_dataset ?? item.fk_dataset;
       return id !== undefined && id !== null && id !== datasetId;
@@ -235,7 +262,7 @@ async function cargarDatosReporte(datasetId: number | null, analysisIds: number[
     if (details.some((item) => item.muestra.id_muestra !== dataset.id_muestra)) {
       throw new ApiError("El detalle incluye un análisis de otra muestra.", 403);
     }
-    return { details, datasetId, dataset };
+    return { details, datasetId, dataset, derivados: Boolean(agrupado) };
   }
 
   if (!analysisIds.length) throw new ApiError("No se seleccionó ningún análisis.");
@@ -382,6 +409,7 @@ export default function ReportePage({
   const [seleccionExportacion, setSeleccionExportacion] = useState<Set<string>>(() => new Set());
   const [modoInteraccion, setModoInteraccion] = useState<ModoInteraccion>("inspeccionar");
   const [mostrarRevisionExportacion, setMostrarRevisionExportacion] = useState(false);
+  const [derivados, setDerivados] = useState(false);
   const [modoImagen, setModoImagen] = useState<ModoImagen>("anotada");
   const [erroresImagen, setErroresImagen] = useState<Record<number, { original?: boolean; anotada?: boolean }>>({});
   const [tamanoImagen, setTamanoImagen] = useState<{ ancho: number; alto: number } | null>(null);
@@ -396,10 +424,11 @@ export default function ReportePage({
   const [soloRevision, setSoloRevision] = useState(false);
   const [mostrarExcluidas, setMostrarExcluidas] = useState(false);
   const cacheImagenes = useMemo(() => new CacheImagenesPrivadas(), []);
+  const cargaEnCurso = useRef<{ clave: string; promesa: Promise<DatosReporte> } | null>(null);
 
   // El Blob se mantiene solo mientras se consulta este reporte. Al salir
   // (incluido logout), se abortan precargas y se libera toda su memoria.
-  useEffect(() => () => cacheImagenes.limpiar(), [cacheImagenes]);
+  useEffect(() => () => cacheImagenes.limpiar(), [cacheImagenes, datasetId, analysisIds, admin]);
 
   useEffect(() => {
     let active = true;
@@ -415,6 +444,8 @@ export default function ReportePage({
     setSeleccionExportacion(new Set());
     setModoInteraccion("inspeccionar");
     setMostrarRevisionExportacion(false);
+    setDerivados(false);
+    setZoom(false);
     setTamanoImagen(null);
     setTipo("TODAS");
     setCasillaFiltro("TODAS");
@@ -433,7 +464,14 @@ export default function ReportePage({
       setLoading(false);
       return;
     }
-    cargarDatosReporte(datasetId, analysisIds, admin)
+    const clave = JSON.stringify([datasetId, analysisIds, admin]);
+    if (cargaEnCurso.current?.clave !== clave) {
+      const promesa = cargarDatosReporte(datasetId, analysisIds, admin).finally(() => {
+        if (cargaEnCurso.current?.promesa === promesa) cargaEnCurso.current = null;
+      });
+      cargaEnCurso.current = { clave, promesa };
+    }
+    cargaEnCurso.current.promesa
       .then((response) => {
         if (active) {
           setDetails(response.details);
@@ -441,9 +479,9 @@ export default function ReportePage({
             analisis.particulas.map(particula => claveExportacion(analisis.id_analisis, particula.id_particula)))));
           setDataset(response.dataset);
           setLoadedDatasetId(response.datasetId);
+          setDerivados(Boolean(response.derivados));
           const primera = response.details[0];
-          setModoImagen(primera && (primera.casillas?.length || primera.estado_casillas === "SIN_DETECCIONES")
-            ? "original" : "anotada");
+          setModoImagen(modoInicialImagen(primera));
         }
       })
       .catch((reason) => {
@@ -486,15 +524,17 @@ export default function ReportePage({
   const selected = details[Math.min(selectedImage, details.length - 1)];
   useEffect(() => {
     if (!selected) return;
-    // Evitar un GET al avanzar a la imagen vecina, sin precargar el lote entero.
-    for (const indice of [selectedImage + 1, selectedImage - 1]) {
-      const vecina = details[indice];
-      if (vecina) cacheImagenes.precargar(
-        vecina.particulas.length && vecina.ruta_imagen_segmentada
-          ? vecina.ruta_imagen_segmentada : vecina.ruta_imagen_original,
-      );
-    }
-  }, [cacheImagenes, details, selected, selectedImage]);
+    // La variante coincide con lo que abrirá elegirImagen; no descargar
+    // originales completos como precarga si existe el endpoint de preview.
+    const rutas = [1, 2, -1, 3, 4].flatMap(delta => {
+      const vecina = details[selectedImage + delta];
+      if (!vecina) return [];
+      const ruta = rutaInicialImagen(vecina, modoInicialImagen(vecina, modoInteraccion === "seleccionar"));
+      const previa = derivados ? varianteImagen(ruta, "preview") : ruta;
+      return previa ? [previa] : [];
+    });
+    cacheImagenes.precargarVentana(rutas);
+  }, [cacheImagenes, details, selected, selectedImage, modoInteraccion, derivados]);
   // La tabla pertenece SIEMPRE a la micrografía que está abierta en el visor;
   // los indicadores y gráficos del lote siguen usando `particles` (global).
   const currentParticles = useMemo(() => particles.filter((item) =>
@@ -598,10 +638,16 @@ export default function ReportePage({
 
   /** Acceso directo desde el visor; no depende de los filtros de la tabla. */
   function marcarImagenActual(incluir: boolean) {
+    marcarImagen(selectedImage, incluir);
+  }
+
+  function marcarImagen(indice: number, incluir: boolean) {
+    const analisis = details[indice];
+    if (!analisis) return;
     setSeleccionExportacion((anteriores) => {
       const siguientes = new Set(anteriores);
-      for (const particula of currentParticles) {
-        const clave = claveExportacion(particula.id_analisis, particula.id_particula);
+      for (const particula of analisis.particulas) {
+        const clave = claveExportacion(analisis.id_analisis, particula.id_particula);
         if (incluir) siguientes.add(clave);
         else siguientes.delete(clave);
       }
@@ -640,7 +686,7 @@ export default function ReportePage({
     }
   }
 
-  function elegirImagen(indice: number) {
+  const elegirImagen = useCallback((indice: number) => {
     setSelectedImage(indice);
     setPage(0);
     setTipo("TODAS");
@@ -649,10 +695,10 @@ export default function ReportePage({
     setMostrarExcluidas(false);
     setSelectedParticle(null);
     setTamanoImagen(null);
+    setZoom(false);
     const siguiente = details[indice];
-    setModoImagen(modoInteraccion === "seleccionar" || siguiente && (siguiente.casillas?.length || siguiente.estado_casillas === "SIN_DETECCIONES")
-      ? "original" : "anotada");
-  }
+    setModoImagen(modoInicialImagen(siguiente, modoInteraccion === "seleccionar"));
+  }, [details, modoInteraccion]);
 
   function irADeteccion(id: number, indice: number) {
     elegirImagen(indice);
@@ -833,6 +879,12 @@ export default function ReportePage({
         </section>}
       </section>
 
+      {derivados && details.length > 1 && <GaleriaRevisionLote key={loadedDatasetId} details={details}
+        seleccion={seleccionExportacion} selectedIndex={selectedImage} cache={cacheImagenes}
+        onToggleImage={marcarImagen} onOpen={indice => {
+          elegirImagen(indice);
+          document.getElementById("visor-detecciones")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }} />}
       <section id="visor-detecciones" className="mt-10 scroll-mt-6">
         <SeccionCabecera numeroSeccion="01 / INSPECCIÓN" titulo="Imagen analizada"
           descripcion="Seleccione una micrografía del lote para inspeccionarla. La tabla siguiente mostrará únicamente las partículas de la imagen seleccionada." />
@@ -857,7 +909,7 @@ export default function ReportePage({
                 aria-pressed={Boolean(urlImagen && !vistaAnotada)} className={urlImagen && !vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Original</button>
               <button type="button" disabled={!anotadaDisponible || modoInteraccion === "seleccionar"} onClick={() => { setModoImagen("anotada"); setTamanoImagen(null); }}
                 aria-pressed={vistaAnotada} className={vistaAnotada ? "min-h-10 border border-[var(--paper)] bg-[var(--paper)] px-4 py-2 text-xs font-semibold text-[var(--ink)]" : "min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-35"}>Detecciones</button>
-              <button type="button" onClick={() => setZoom((z) => !z)} aria-pressed={zoom}
+              <button type="button" onClick={() => { if (derivados) setTamanoImagen(null); setZoom((z) => !z); }} aria-pressed={zoom}
                 className="min-h-10 border border-white/40 px-4 py-2 text-xs text-white hover:bg-white/10">{zoom ? "Ajustar" : "Ampliar"}</button>
             </div>
           </div>
@@ -950,10 +1002,16 @@ export default function ReportePage({
               <ImagenProtegida
                 key={urlImagen}
                 src={urlImagen}
+                previewSrc={derivados && !zoom ? varianteImagen(urlImagen, "preview") : undefined}
+                placeholderSrc={derivados ? varianteImagen(urlImagen, zoom ? "preview" : "thumb") : undefined}
                 cache={cacheImagenes}
                 alt={"Imagen del análisis " + selected.id_analisis}
                 className={zoom ? "block w-full" : "block max-h-[35rem] max-w-full object-contain"}
-                onLoad={(event) => setTamanoImagen({ ancho: event.currentTarget.naturalWidth, alto: event.currentTarget.naturalHeight })}
+                style={{ imageOrientation: "none" }}
+                onLoad={(event) => setTamanoImagen({
+                  ancho: Number(event.currentTarget.dataset?.sourceWidth) || event.currentTarget.naturalWidth,
+                  alto: Number(event.currentTarget.dataset?.sourceHeight) || event.currentTarget.naturalHeight,
+                })}
                 onError={() => {
                   if (!selected) return;
                   setTamanoImagen(null);
@@ -1116,7 +1174,7 @@ export default function ReportePage({
                         ? "w-full border-l-[3px] border-[var(--petrol)] bg-[var(--paper)] px-3 py-3 text-left text-xs font-semibold text-[var(--ink)]"
                         : "w-full border-l-[3px] border-transparent px-3 py-3 text-left text-xs text-[var(--ink-soft)] hover:bg-[var(--paper)]"}>
                       Imagen {indice + 1} · {detail.casillas?.length || detail.estado_casillas === "SIN_DETECCIONES"
-                        ? `${contar(detail.particulas.filter((p) => idCasillaValido(casillaContabilizada(p, detail))).length, "contabilizada", "contabilizadas")} · ${contar(detail.particulas.length, "detección", "detecciones")}`
+                        ? `${contar(detail.particulas.filter((p) => idCasillaValido(asignaciones.get(claveExportacion(detail.id_analisis, p.id_particula)))).length, "contabilizada", "contabilizadas")} · ${contar(detail.particulas.length, "detección", "detecciones")}`
                         : contar(detail.particulas.length, "detección", "detecciones")}
                       {detail.nombre_archivo_original && <span className="mt-1 block truncate font-normal opacity-75">{detail.nombre_archivo_original}</span>}
                     </button>
@@ -1368,7 +1426,7 @@ export default function ReportePage({
               {imagenesSinEvaluacion ? ` ${imagenesSinEvaluacion} imágenes sin evaluación de casillas: no se consideran ceros.` : ""}
             </p>
             <div className="mt-5 border-t border-[var(--line)] pt-4">
-              <BarrasPorImagen imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />
+              <BarrasMemo imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />
             </div>
           </section>
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
@@ -1380,28 +1438,28 @@ export default function ReportePage({
               Sin máscara o escala no se calcula diámetro, y nunca se infiere espesor ni volumen.
             </p>
             <div className="mt-5 border-t border-[var(--line)] pt-4">
-              <TamanosPorMorfologia grupos={estadisticas.tamanos} />
+              <TamanosMemo grupos={estadisticas.tamanos} />
             </div>
           </section>
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 03 / Calidad de mediciones</p>
             <h3 className="mt-2 font-display text-2xl">Cobertura de mediciones</h3>
             <div className="mt-5 border-t border-[var(--line)] pt-4">
-              <CoberturaMediciones grupos={estadisticas.tamanos} />
+              <CoberturaMemo grupos={estadisticas.tamanos} />
             </div>
           </section>
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 04 / Distribución dimensional acumulada</p>
             <h3 className="mt-2 font-display text-2xl">Distribución acumulada (ECDF)</h3>
             <div className="mt-5 border-t border-[var(--line)] pt-4">
-              <DistribucionAcumulada grupos={estadisticas.tamanos} />
+              <DistribucionMemo grupos={estadisticas.tamanos} />
             </div>
           </section>
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
             <p className="font-mono-sci text-[10px] uppercase tracking-[0.14em] text-[var(--petrol)]">Figura 05 / Localización en el lote</p>
             <h3 className="mt-2 font-display text-2xl">Mapa de calor por imagen y casilla</h3>
             <div className="mt-5 border-t border-[var(--line)] pt-4">
-              <MapaCalorCasillas imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />
+              <MapaMemo imagenes={estadisticas.imagenes} onSeleccionar={elegirImagen} />
             </div>
           </section>
           <section className="border border-[var(--line-strong)] p-4 sm:p-6">
@@ -1411,7 +1469,7 @@ export default function ReportePage({
               Distribución sobre {contadasLote} partículas contabilizadas del lote; incluye color indeterminado cuando corresponda.
               RGB aparente de micrografía: no confirma composición química ni evita posibles efectos de fondo e iluminación.
             </p>
-            <div className="mt-4"><PastelColores data={colores} total={contadasLote} /></div>
+            <div className="mt-4"><PastelMemo data={colores} total={contadasLote} /></div>
             <p className="mt-3 text-xs font-semibold">
               {colores.length ? `Categoría más frecuente: ${titleCase(colores[0].clase.replaceAll("_", " "))} (${colores[0].cantidad} de ${contadasLote}, ${(colores[0].cantidad / contadasLote * 100).toFixed(1).replace(".", ",")} %).` : "Sin partículas contabilizadas para caracterizar por color."}
             </p>
