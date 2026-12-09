@@ -33,3 +33,9 @@ npm run test
 npm run lint
 npm run build
 ```
+
+## Integración y entrega continuas
+
+GitHub Actions ejecuta ESLint, Vitest, la compilación TypeScript/Vite y las pruebas de navegador con Chrome en cada push y en los pull requests hacia `main`. Las dos pruebas de integración que requieren Django y YOLO se activan por separado con el entorno local descrito en `e2e/integration.spec.ts`.
+
+Tras un push verificado a `main`, la ejecución publica el contenido de `dist/` como artefacto descargable `microplasticos-react-<SHA>`. Usa el proxy `/api/v1`. Las variables de repositorio opcionales `VITE_GOOGLE_MAPS_API_KEY` y `VITE_GOOGLE_MAPS_MAP_ID` configuran el mapa para ese build.

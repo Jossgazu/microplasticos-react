@@ -96,7 +96,7 @@ test("Google Maps está a la derecha del punto y se pueden guardar coordenadas m
     if (new URL(request.url()).hostname === "maps.googleapis.com") peticionesExternas.push("solicitud");
   });
   const mutaciones = await prepararFormulario(page);
-  await expect(page.getByRole("heading", { name: /Paso 1 de 2: datos por lote/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Paso 1 de 2: datos de la muestra/i })).toBeVisible();
   const punto = await page.getByLabel("Punto de monitoreo").boundingBox();
   const botonMapa = page.getByRole("button", { name: "Seleccionar ubicación en Google Maps" });
   const boton = await botonMapa.boundingBox();
@@ -236,7 +236,8 @@ test.describe("Google Maps simulado, sin peticiones a Google", () => {
       }
 
       class GeocodificadorSimulado {
-        geocode(solicitud: { location?: Posicion; address?: string }) {
+        async geocode(solicitud: { location?: Posicion; address?: string }) {
+          await (window as Window & { esperarGeocodificacion?: () => Promise<void> }).esperarGeocodificacion?.();
           const location = solicitud.location || { lat: -16.404500, lng: -71.535200 };
           return Promise.resolve({
             results: [{
@@ -290,16 +291,20 @@ test.describe("Google Maps simulado, sin peticiones a Google", () => {
     expect(peticionesGoogle).toHaveLength(0);
   });
 
-  test("un punto escrito manualmente no se sobrescribe sin aceptación explícita", async ({ page }) => {
+  test("un nombre editado durante la geocodificación se conserva hasta aceptar la sugerencia", async ({ page }) => {
+    const direccion = Promise.withResolvers<void>();
+    await page.exposeFunction("esperarGeocodificacion", () => direccion.promise);
     const peticionesGoogle = await instalarGoogleSimulado(page);
     await prepararFormulario(page, `${mockOrigin}/nueva-muestra`);
     await page.getByLabel("Código de muestra").fill("MAPA-QA-3");
-    await page.getByLabel("Punto de monitoreo").fill("Mi sitio de colecta escrito manualmente");
+
     await page.getByLabel("Fecha de colecta").fill("2026-11-08");
     await page.getByRole("button", { name: "Seleccionar ubicación en Google Maps" }).click();
     await expect(page.getByRole("region", { name: /Mapa de Google Maps/ })).toHaveAttribute("aria-busy", "false");
 
     await clickMapa(page, -16.408765, -71.535432);
+    await page.getByLabel("Punto de monitoreo").fill("Mi sitio de colecta escrito manualmente");
+    direccion.resolve();
     await expect(page.getByLabel("Latitud")).toHaveValue("-16.408765");
     await expect(page.getByLabel("Longitud")).toHaveValue("-71.535432");
     await expect(page.getByLabel("Punto de monitoreo")).toHaveValue("Mi sitio de colecta escrito manualmente");
