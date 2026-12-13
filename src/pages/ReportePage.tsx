@@ -6,7 +6,7 @@ import ImagenProtegida from "../components/ImagenProtegida";
 import GaleriaRevisionLote from "../components/GaleriaRevisionLote";
 import ViewSkeleton from "../components/ViewSkeleton";
 import {
-  ApiError, descargarReportePdf, descargarResultadosCsv, descargarSeleccionDataset, listarDatasetsAnalisis,
+  ApiError, descargarDeteccionesDataset, descargarReportePdf, descargarResultadosCsv, descargarSeleccionDataset, listarDatasetsAnalisis,
   obtenerDatasetAnalisis, obtenerAnalisis, obtenerReporteLote, revisarColorParticula, type Analisis, type Casilla, type DatasetAnalisisDetalle, type Particula,
 } from "../lib/api";
 import { formatDate, titleCase } from "../lib/format";
@@ -28,7 +28,7 @@ const numero = new Intl.NumberFormat("es-PE", { maximumFractionDigits: 1 });
 const porcentaje = new Intl.NumberFormat("es-PE", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 type ModoImagen = "anotada" | "original";
 type ModoInteraccion = "inspeccionar" | "seleccionar";
-type ExportacionEnCurso = "csv-seleccion" | "pdf-seleccion" | "csv-completo" | "pdf-completo";
+type ExportacionEnCurso = "csv-seleccion" | "pdf-seleccion" | "csv-completo" | "pdf-completo" | "zip-completo";
 const SIN_CASILLA = "SIN_CASILLA";
 const claveExportacion = (analisisId: number, particulaId: number): `${number}-${number}` => `${analisisId}-${particulaId}`;
 
@@ -655,9 +655,9 @@ export default function ReportePage({
     });
   }
 
-  async function exportar(formato: "csv" | "pdf", alcance: "seleccion" | "completo") {
+  async function exportar(...[formato, alcance]: ["csv" | "pdf", "seleccion" | "completo"] | ["zip", "completo"]) {
     if (exporting || (alcance === "seleccion" && !idsSeleccionadosExportacion.length)) return;
-    setExporting(`${formato}-${alcance}`);
+    setExporting(formato === "zip" ? "zip-completo" : `${formato}-${alcance}`);
     setError("");
     try {
       if (alcance === "seleccion") {
@@ -669,9 +669,10 @@ export default function ReportePage({
           archivo: { codigoMuestra: first.muestra.codigo, datasetId: loadedDatasetId,
             fechaColecta: first.muestra.fecha_colecta },
         });
-      } else if (formato === "pdf") {
+      } else if (formato === "pdf" || formato === "zip") {
         if (!loadedDatasetId) throw new ApiError("Este reporte no está vinculado a un dataset verificable.");
-        await descargarReportePdf({ datasetId: loadedDatasetId });
+        if (formato === "zip") await descargarDeteccionesDataset(loadedDatasetId, admin);
+        else await descargarReportePdf({ datasetId: loadedDatasetId });
       } else {
         await descargarResultadosCsv({
           analisisIds: details.map((item) => item.id_analisis), formato: "laboratorio",
@@ -778,6 +779,10 @@ export default function ReportePage({
               disabled={Boolean(exporting) || !loadedDatasetId} onClick={() => void exportar("pdf", "completo")}>
               {exporting === "pdf-completo" ? "Exportando PDF completo…" : "PDF completo"}
             </button>
+            {loadedDatasetId && <button type="button" className="min-h-11 border border-[var(--ink)] px-5 py-3 text-xs font-semibold transition-colors hover:bg-[var(--ink)] hover:text-[var(--paper)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+              disabled={Boolean(exporting) || !totalExportacion} onClick={() => void exportar("zip", "completo")}>
+              {exporting === "zip-completo" ? "Preparando ZIP…" : "Descargar imágenes con detecciones (ZIP)"}
+            </button>}
           </div>
         </div>
         <dl aria-label="Trazabilidad del análisis" className="grid grid-cols-2 gap-x-4 gap-y-5 border-y border-[var(--line-strong)] py-5 md:grid-cols-3 lg:grid-cols-6">

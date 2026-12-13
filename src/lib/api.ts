@@ -504,7 +504,11 @@ export async function descargarArchivoAdministrativoSeguro(url: string, nombre: 
   );
   const response = await fetchApi(recurso);
   if (!response.ok) throw new ApiError("El archivo no existe o no tienes permisos.", response.status);
-  const temporal = URL.createObjectURL(await response.blob());
+  guardarDescarga(await response.blob(), nombre);
+}
+
+function guardarDescarga(blob: Blob, nombre: string): void {
+  const temporal = URL.createObjectURL(blob);
   try {
     const enlace = document.createElement("a");
     enlace.href = temporal;
@@ -553,6 +557,31 @@ export function obtenerReporteLote(id: number, admin = false): Promise<{ dataset
   if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError("El dataset solicitado no es válido.");
   const base = admin ? "/admin/datasets-analisis/" : "/datasets-analisis/";
   return apiRequest(`${base}${id}/reporte/`, { apiTarget: "analisis" });
+}
+
+export async function descargarDeteccionesDataset(id: number, admin = false): Promise<void> {
+  const dataset = await obtenerDatasetAnalisis(id, admin);
+  const imagenes = dataset.analisis.filter((imagen) => imagen.estado === "COMPLETADO" && imagen.total_particulas > 0);
+  if (!imagenes.length) throw new ApiError("Este dataset aún no tiene imágenes con detecciones.");
+
+  const extensiones: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+  async function* archivosAnotados() {
+    for (const imagen of imagenes) {
+      const ruta = imagen.ruta_imagen_segmentada;
+      if (!ruta || ruta === imagen.ruta_imagen_original) {
+        throw new ApiError(`Falta la imagen anotada del análisis #${imagen.id_analisis}.`);
+      }
+      const input = await descargarImagenProtegida(ruta);
+      const extension = extensiones[input.type];
+      if (!extension || !input.size) throw new ApiError(`La imagen anotada del análisis #${imagen.id_analisis} no es válida.`);
+      yield { name: `analisis-${imagen.id_analisis}.${extension}`, input };
+    }
+  }
+  const { downloadZip } = await import("client-zip");
+  const zip = await downloadZip(archivosAnotados()).blob().catch(() => {
+    throw new ApiError("No se pudo completar el ZIP. Comprueba que las imágenes anotadas estén disponibles y vuelve a intentarlo.");
+  });
+  guardarDescarga(zip, `dataset-${id}-detecciones.zip`);
 }
 
 export function crearDatasetAnalisis(input: { id_muestra: number; nombre?: string; clave_lote?: string }): Promise<DatasetAnalisis> {

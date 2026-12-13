@@ -100,6 +100,50 @@ const dataset = {
   usuario,
 };
 
+test("descarga en ZIP las imágenes anotadas del dataset con detecciones", async ({ page }, testInfo) => {
+  const solicitadas: string[] = [];
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aN8AAAAASUVORK5CYII=", "base64");
+  const analisis = [imagenes[0], { ...imagenes[1], total_particulas: 0 }, imagenes[2], { ...imagenes[3], estado: "ERROR" }];
+  let faltaArchivo = true;
+  await page.route("**/api/v1/**", async (route) => {
+    if (await simularRestauracionSesion(route)) return;
+    const path = new URL(route.request().url()).pathname;
+    if (path.includes("/private-media/")) {
+      expect(route.request().headers().authorization).toBe("Bearer mock-access");
+      solicitadas.push(path);
+      if (faltaArchivo && path === rutaImagenPrivada(3, "anotada")) {
+        await route.fulfill({ status: 404 });
+      } else {
+        await route.fulfill({ contentType: "image/png", body: png });
+      }
+      return;
+    }
+    if (path.endsWith("/auth/perfil/")) {
+      await route.fulfill({ json: { results: usuario } });
+    } else if (path.endsWith("/datasets-analisis/7/")) {
+      await route.fulfill({ json: { results: { ...dataset, analisis } } });
+    } else {
+      expect(path).toMatch(/\/datasets-analisis\/$/);
+      await route.fulfill({ json: { results: [dataset], count: 1, next: null, previous: null } });
+    }
+  });
+  await page.goto("/panel");
+  const boton = page.getByRole("button", { name: "Descargar imágenes con detecciones (ZIP)" });
+  const descargas: string[] = [];
+  page.on("download", (download) => descargas.push(download.suggestedFilename()));
+  await boton.click();
+  await expect(page.getByRole("alert")).toContainText("No se pudo completar el ZIP");
+  expect(descargas).toEqual([]);
+  faltaArchivo = false;
+  const descargaPendiente = page.waitForEvent("download");
+  await boton.click();
+  const zip = await descargaPendiente;
+  expect(zip.suggestedFilename()).toBe("dataset-7-detecciones.zip");
+  await zip.saveAs(testInfo.outputPath(zip.suggestedFilename()));
+  const archivos = [rutaImagenPrivada(1, "anotada"), rutaImagenPrivada(3, "anotada")];
+  expect(solicitadas).toEqual([...archivos, ...archivos]);
+});
+
 test("20 imágenes se ven como un solo dataset y cada foto mantiene su imagen anotada", async ({ page }) => {
   const requests: string[] = [];
   const hostOriginalDeDjango = "https://microplasticos.duckdns.org";

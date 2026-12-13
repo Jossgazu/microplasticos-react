@@ -5,9 +5,9 @@ import ReportePage from "./ReportePage";
 import type { Analisis, Particula } from "../lib/api";
 import { longitudCajaUm } from "../lib/reporte";
 
-const { obtener, obtenerDataset, obtenerAgrupado, exportar, exportarPdf, exportarSeleccion, descargarImagen, revisarColor } = vi.hoisted(() => ({
+const { obtener, obtenerDataset, obtenerAgrupado, exportar, exportarPdf, exportarSeleccion, descargarImagen, revisarColor, descargarZip } = vi.hoisted(() => ({
   obtener: vi.fn(), obtenerDataset: vi.fn(), exportar: vi.fn(), exportarPdf: vi.fn(),
-  obtenerAgrupado: vi.fn(), exportarSeleccion: vi.fn(), descargarImagen: vi.fn(), revisarColor: vi.fn(),
+  obtenerAgrupado: vi.fn(), exportarSeleccion: vi.fn(), descargarImagen: vi.fn(), revisarColor: vi.fn(), descargarZip: vi.fn(),
 }));
 vi.mock("../lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/api")>()),
@@ -15,6 +15,7 @@ vi.mock("../lib/api", async (importOriginal) => ({
   descargarResultadosCsv: exportar, descargarReportePdf: exportarPdf, descargarSeleccionDataset: exportarSeleccion,
   descargarImagenProtegida: descargarImagen,
   revisarColorParticula: revisarColor,
+  descargarDeteccionesDataset: descargarZip,
 }));
 vi.mock("../components/ReportCharts", () => ({
   PastelColores: ({ data, total }: { data: { clase: string; cantidad: number }[]; total: number }) =>
@@ -88,6 +89,7 @@ beforeEach(async () => {
   const { ApiError } = await import("../lib/api");
   obtenerAgrupado.mockRejectedValue(new ApiError("No disponible", 404));
   exportarSeleccion.mockReset(); descargarImagen.mockReset(); revisarColor.mockReset();
+  descargarZip.mockReset().mockResolvedValue(undefined);
   obtener.mockImplementation(async (id: number) => analysis(id));
   obtenerDataset.mockImplementation(async (id: number) => ({
     id_dataset: id, id_muestra: 18,
@@ -130,6 +132,8 @@ describe("reporte de análisis y exportación CP-08", () => {
     }));
     fireEvent.click(screen.getByRole("button", { name: "PDF completo" }));
     await waitFor(() => expect(exportarPdf).toHaveBeenCalledExactlyOnceWith({ datasetId: 87 }));
+    fireEvent.click(screen.getByRole("button", { name: "Descargar imágenes con detecciones (ZIP)" }));
+    await waitFor(() => expect(descargarZip).toHaveBeenCalledExactlyOnceWith(87, false));
   });
 
   it("deduplica IDs en enlaces anteriores antes de cargar y exportar análisis", async () => {
@@ -147,6 +151,8 @@ describe("reporte de análisis y exportación CP-08", () => {
     render(<ReportePage datasetId={87} admin />);
     await screen.findByText("QA-18");
     expect(obtenerDataset).toHaveBeenCalledWith(87, true);
+    fireEvent.click(screen.getByRole("button", { name: "Descargar imágenes con detecciones (ZIP)" }));
+    await waitFor(() => expect(descargarZip).toHaveBeenCalledExactlyOnceWith(87, true));
   });
 
   it("presenta un informe editorial con procedencia real, imagen primero y tabla después", async () => {

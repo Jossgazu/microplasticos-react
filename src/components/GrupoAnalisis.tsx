@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth/context";
 import {
   type DatasetAnalisis,
   type ImagenDatasetAnalisis,
+  descargarDeteccionesDataset,
   obtenerDatasetAnalisis,
 } from "../lib/api";
 import { nombreArchivoAnalisis, STATUS_LABELS } from "../lib/format";
@@ -157,6 +158,9 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
   const [expanded, setExpanded] = useState(false);
   const [abriendoReporte, setAbriendoReporte] = useState(false);
   const [errorReporte, setErrorReporte] = useState("");
+  const descargaZip = useMutation({
+    mutationFn: () => descargarDeteccionesDataset(dataset.id_dataset, admin),
+  });
   const revision = revisionDataset(dataset);
   const detailQuery = useDetalleDataset(usuario, dataset.id_dataset, admin, expanded, revision);
   const detail = detailQuery.data;
@@ -233,10 +237,15 @@ export default function GrupoAnalisis({ dataset, admin = false, onOpenAnalysis, 
             {onOpenGroup && <button type="button" className={accionReporte} onClick={() => void abrirReporte()} disabled={dataset.estados.COMPLETADO === 0 || abriendoReporte}>
               {abriendoReporte ? "Abriendo reporte…" : "Ver reporte"}
             </button>}
+            <button type="button" className={accionReporte} onClick={() => descargaZip.mutate()}
+              disabled={dataset.total_particulas === 0 || dataset.estados.COMPLETADO === 0 || descargaZip.isPending}>
+              {descargaZip.isPending ? "Preparando ZIP…" : "Descargar imágenes con detecciones (ZIP)"}
+            </button>
           </div>
         </div>
       </div>
       {errorReporte && <p role="alert" className="px-5 pb-3 text-xs text-[var(--coral)]">{errorReporte}</p>}
+      {descargaZip.isError && <p role="alert" className="px-5 pb-3 text-xs text-[var(--coral)]">{descargaZip.error.message}</p>}
       {expanded && <GaleriaDataset key={`${usuario}:${admin}:${dataset.id_dataset}`} imagenes={imagenes}
         loading={loading} error={error} onOpenAnalysis={onOpenAnalysis} />}
     </article>
